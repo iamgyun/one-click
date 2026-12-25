@@ -1,7 +1,7 @@
 """Receive local COSMOHACK secrets over stdin and read them for the WSL API.
 
 The CLI accepts only a secret *kind*; the secret itself never appears in argv.
-Files live in WSL's native ~/cosmohack/one-click/var/local-secrets.
+Files live in a WSL-native ~/cosmohack/one-click* copy under var/local-secrets.
 """
 
 from __future__ import annotations
@@ -25,9 +25,14 @@ PATTERNS = {
 def validate_native_root(root: Path = ROOT) -> None:
     if os.name != "posix":
         raise ValueError("Run in WSL Ubuntu")
-    expected = Path.home().resolve() / "cosmohack" / "one-click"
-    if root.resolve() != expected or root.resolve().is_relative_to(Path("/mnt")):
-        raise ValueError("Run the WSL-native ~/cosmohack/one-click copy")
+    home = Path.home().resolve()
+    expected_roots = {
+        home / "cosmohack" / "one-click",
+        home / "cosmohack" / "one-click-iamgyun",
+    }
+    resolved = root.resolve()
+    if resolved not in expected_roots or resolved.is_relative_to(Path("/mnt")):
+        raise ValueError("Run a WSL-native ~/cosmohack/one-click or one-click-iamgyun copy")
 
 
 def validate_value(kind: str, value: bytes) -> None:

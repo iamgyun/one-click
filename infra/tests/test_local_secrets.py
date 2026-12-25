@@ -27,6 +27,16 @@ class LocalSecretsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_native_root_allows_only_named_wsl_home_copies(self) -> None:
+        home = Path(self.temporary.name)
+        with mock.patch.object(local_secrets.Path, "home", return_value=home):
+            local_secrets.validate_native_root(home / "cosmohack" / "one-click")
+            local_secrets.validate_native_root(home / "cosmohack" / "one-click-iamgyun")
+            with self.assertRaises(ValueError):
+                local_secrets.validate_native_root(home / "cosmohack" / "other-repository")
+            with self.assertRaises(ValueError):
+                local_secrets.validate_native_root(Path("/mnt/c/one-click-iamgyun"))
+
     def test_disposable_round_trip_is_private_and_silent(self) -> None:
         vnc = b"Abcdef23"
         token = b"a" * 64
