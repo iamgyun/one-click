@@ -1,22 +1,12 @@
-# Frontend
+# ONECLICK frontend
 
-담당: @HuminKang (디자인·프론트엔드). React + Vite + noVNC 기반의 게임 페이지를 제안합니다. 현재 애플리케이션과 패키지 설정은 없습니다. [담당 이슈](../docs/team-plan.md)를 기준으로 진행합니다.
+React + Vite 소개 화면과 VM 체험 화면입니다. `Start experience`를 누르면 화면 자리와 서버 상태가 나타납니다. 서버가 준비되면 익명 세션을 만들고, 사용권을 받은 참가자 한 명에게 noVNC 화면을 연결합니다.
 
-## 화면
+```bash
+cd frontend
+npm ci
+npm run dev
+npm run build
+```
 
-1. 소개와 하나의 사고 대응 미션 브리핑.
-2. 시작 가능 / 다른 참가자 사용 중.
-3. 준비 중 / VM 화면 / 남은 시간.
-4. 재접속 또는 오류 안내.
-5. 대응·복구 선택의 피드백, 웹 설문과 사건 정리/결과.
-
-## 첫 구현
-
-- 프로젝트를 초기화하고 Node 버전, 설치·실행·빌드 명령과 잠금 파일을 추가합니다.
-- [API 계약](../docs/api.md)의 상태를 목 데이터로 먼저 구현합니다.
-- 쿠키 인증과 CSRF 헤더를 연결합니다. 호스트 관리자 정보는 프론트엔드 환경변수에 넣지 않습니다.
-- noVNC 연결은 실제 사용권과 ACTIVE 상태를 확인한 뒤 생성하고 화면을 벗어날 때 정리합니다.
-- 실제 인증은 서버가 수행합니다. UI 상태만으로 조작권을 제한하지 않습니다.
-- 모바일은 화면 축소, 터치, 연습 입력창 사용을 직접 확인합니다.
-
-설치·실행 명령은 앱을 초기화하는 첫 PR에서 추가합니다.
+Cloudflare Pages 설정은 Root directory `frontend`, Build command `npm run build`, Output directory `dist`입니다. `functions/`는 `/api/*`와 `/ws/desktop`을 VM 중계 서버로 전달합니다. Production 환경에 `UPSTREAM_ORIGIN`과 `ORIGIN_SHARED_SECRET`을 설정해야 실제 VM 체험이 활성화됩니다. 비밀을 `VITE_*` 변수에 넣지 않습니다. 자세한 절차는 [Pages VM 배포](../docs/pages-vm-deployment.md)를 참고하세요.

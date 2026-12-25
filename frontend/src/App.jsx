@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { translations } from './shared/translations.js';
 import LanguageSwitcher from './shared/LanguageSwitcher.jsx';
 import StartPage from './shared/home/StartPage.jsx';
+import ExperiencePage from './experience/ExperiencePage.jsx';
 
 export default function App() {
   const [language, setLanguage] = useState(() => {
@@ -12,6 +13,9 @@ export default function App() {
     }
   });
   const copy = translations[language];
+  const [view, setView] = useState(() =>
+    window.location.hash === '#experience' ? 'experience' : 'home',
+  );
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -21,6 +25,24 @@ export default function App() {
       // Language switching still works when browser storage is unavailable.
     }
   }, [language]);
+
+  useEffect(() => {
+    const syncView = () => {
+      setView(window.location.hash === '#experience' ? 'experience' : 'home');
+    };
+    window.addEventListener('hashchange', syncView);
+    return () => window.removeEventListener('hashchange', syncView);
+  }, []);
+
+  function openExperience() {
+    window.location.hash = 'experience';
+    setView('experience');
+  }
+
+  function closeExperience() {
+    window.location.hash = '';
+    setView('home');
+  }
 
   return (
     <>
@@ -42,7 +64,11 @@ export default function App() {
           <LanguageSwitcher language={language} onChange={setLanguage} label={copy.language} />
         </div>
       </header>
-      <StartPage copy={copy} />
+      {view === 'experience' ? (
+        <ExperiencePage copy={copy.experience} onBack={closeExperience} />
+      ) : (
+        <StartPage copy={copy} onStart={openExperience} />
+      )}
     </>
   );
 }

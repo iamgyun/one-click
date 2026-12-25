@@ -1,0 +1,100 @@
+# Replace __DOMAIN__ with the public DNS name before installing.
+# An active desktop lease may have only one upgraded WebSocket at a time.
+limit_conn_zone $arg_lease_id zone=oneclick_desktop_lease:1m;
+
+# An empty key is not counted. Only these two anonymous POST actions are limited;
+# availability polling, result reads, and the desktop WebSocket are excluded.
+map "$request_method:$uri" $oneclick_browser_session_rate_key {
+    default "";
+    POST:/api/browser-session $binary_remote_addr;
+}
+map "$request_method:$uri" $oneclick_session_start_rate_key {
+    default "";
+    POST:/api/session/start $binary_remote_addr;
+}
+limit_req_zone $oneclick_browser_session_rate_key zone=oneclick_browser_session_rate:1m rate=10r/m;
+limit_req_zone $oneclick_session_start_rate_key zone=oneclick_session_start_rate:1m rate=6r/m;
+
+server {
+    listen 80;
+    server_name __DOMAIN__;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 https://__DOMAIN__$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name __DOMAIN__;
+
+    ssl_certificate /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+
+    root /srv/oneclick/current/frontend/dist;
+    index index.html;
+    client_max_body_size 1m;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+
+    # This location is an Nginx subrequest, never a public endpoint.
+    location = /_desktop_auth {
+        internal;
+        access_log off;
+        proxy_pass http://127.0.0.1:8000/internal/desktop-auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $host;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Original-URI $request_uri;
+        proxy_set_header X-Original-Method $request_method;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        include /etc/nginx/oneclick-internal-auth.conf;
+    }
+
+    # Nginx denies the upgrade unless the backend approves the current lease.
+    # 401/403 deny; an unavailable or broken auth backend also blocks access.
+    location = /ws/desktop {
+        auth_request /_desktop_auth;
+        limit_conn oneclick_desktop_lease 1;
+        limit_conn_status 429;
+        access_log off;
+        proxy_pass http://127.0.0.1:6080/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 360s;
+        proxy_send_timeout 360s;
+    }
+
+    location ^~ /ws/ {
+        return 404;
+    }
+
+    location ^~ /internal/ {
+        return 404;
+    }
+
+    location ^~ /api/ {
+        limit_req zone=oneclick_browser_session_rate burst=60 nodelay;
+        limit_req zone=oneclick_session_start_rate burst=12 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

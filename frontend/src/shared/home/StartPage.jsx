@@ -2,7 +2,7 @@ import './styles.css';
 import '../../pc/home/styles.css';
 import '../../mobile/home/styles.css';
 
-export default function StartPage({ copy }) {
+export default function StartPage({ copy, onStart }) {
   return (
     <>
       <div className="page-atmosphere" aria-hidden="true">
@@ -43,6 +43,7 @@ export default function StartPage({ copy }) {
               className="home__start"
               type="button"
               aria-describedby="simulation-notice"
+              onClick={onStart}
             >
               <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
                 <rect x="2" y="3.5" width="20" height="14" rx="2" />

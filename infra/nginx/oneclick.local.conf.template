@@ -1,0 +1,45 @@
+# Local WSL development only. Listen on loopback without public TLS.
+limit_conn_zone $arg_lease_id zone=oneclick_local_desktop:1m;
+
+server {
+    listen 127.0.0.1:8080;
+    server_name 127.0.0.1;
+    root "__FRONTEND_DIST__";
+    index index.html;
+    client_max_body_size 1m;
+
+    location = /_desktop_auth {
+        internal;
+        access_log off;
+        proxy_pass http://127.0.0.1:8000/internal/desktop-auth;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Original-URI $request_uri;
+        include "__AUTH_INCLUDE__";
+    }
+
+    location = /ws/desktop {
+        auth_request /_desktop_auth;
+        limit_conn oneclick_local_desktop 1;
+        limit_conn_status 429;
+        access_log off;
+        proxy_pass http://127.0.0.1:6080/;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 360s;
+    }
+
+    location ^~ /ws/ { return 404; }
+    location ^~ /internal/ { return 404; }
+
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / { try_files $uri $uri/ /index.html; }
+}

@@ -1,0 +1,153 @@
+.experience {
+  position: relative;
+  min-height: calc(100vh - var(--header-height));
+  padding-top: 32px;
+  padding-bottom: 72px;
+}
+
+.experience::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 -24px auto;
+  height: 540px;
+  pointer-events: none;
+  background: radial-gradient(ellipse 55% 45% at 50% 40%, #b5b5c013, transparent);
+}
+
+.experience__back {
+  border: 0;
+  padding: 8px 0;
+  color: #bdbdc5;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.experience__back:hover,
+.experience__back:focus-visible { color: #fff; }
+.experience__back:focus-visible,
+.experience__button:focus-visible { outline: 2px solid #e1e1e8; outline-offset: 4px; }
+
+.experience__intro { margin: 32px 0 28px; }
+.experience__eyebrow {
+  color: #b3b3bd;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.11em;
+}
+.experience__intro h1 {
+  margin-top: 10px;
+  font-size: clamp(27px, 4vw, 42px);
+  font-weight: 720;
+  letter-spacing: -0.04em;
+}
+.experience__intro > p:last-child {
+  margin-top: 10px;
+  color: #bcbcc4;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.experience__stage {
+  overflow: hidden;
+  border: 1px solid #ffffff29;
+  border-radius: 18px;
+  background: #09090b;
+  box-shadow: 0 24px 72px #000b, inset 0 1px 0 #ffffff12;
+}
+.experience__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 52px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #ffffff1a;
+  color: #e2e2e8;
+  background: #111114;
+  font-size: 13px;
+}
+.experience__screen-title { display: inline-flex; align-items: center; gap: 9px; font-weight: 650; }
+.experience__status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c7c7ce;
+  box-shadow: 0 0 0 4px #ffffff0d;
+}
+.experience__timer { color: #d4d4dc; font-size: 12px; font-weight: 600; }
+.experience__screen {
+  position: relative;
+  min-height: 360px;
+  aspect-ratio: 16 / 9;
+  background:
+    linear-gradient(#ffffff06 1px, transparent 1px),
+    linear-gradient(90deg, #ffffff06 1px, transparent 1px),
+    radial-gradient(ellipse at center, #16161b, #070709 70%);
+  background-size: 48px 48px, 48px 48px, auto;
+}
+.experience__placeholder,
+.experience__desktop-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 24px;
+  color: #bdbdc5;
+  text-align: center;
+}
+.experience__placeholder strong,
+.experience__desktop-overlay strong { color: #eeeef2; font-size: clamp(16px, 2.2vw, 21px); font-weight: 650; }
+.experience__placeholder span:last-child { font-size: 13px; }
+.experience__screen-icon { margin-bottom: 8px; color: #7d7d88; font-size: 32px; line-height: 1; }
+.experience__desktop-wrap,
+.experience__desktop { position: absolute; inset: 0; width: 100%; height: 100%; }
+.experience__desktop { overflow: hidden; touch-action: none; }
+.experience__desktop-overlay { background: #0b0b0de8; }
+
+.experience__controls {
+  margin-top: 22px;
+  padding: 22px 24px;
+  border: 1px solid #ffffff1e;
+  border-radius: 16px;
+  background: #111114;
+}
+.experience__status { color: #ececf1; font-size: 15px; font-weight: 600; line-height: 1.5; }
+.experience__error {
+  margin-top: 9px;
+  color: #ffb2b2;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.experience__result { margin-top: 10px; color: #d9d9e0; font-size: 13px; line-height: 1.5; }
+.experience__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.experience__button {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid #ffffff5c;
+  border-radius: 9px;
+  color: #fff;
+  background: #41414a;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+}
+.experience__button:hover:not(:disabled) { background: #54545e; }
+.experience__button:disabled { cursor: not-allowed; opacity: 0.45; }
+.experience__button--secondary { border-color: #ffffff32; background: #202025; }
+.experience__button--secondary:hover:not(:disabled) { background: #303037; }
+.experience__note { margin-top: 18px; color: #9e9ea8; font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 767px) {
+  .experience { padding-top: 20px; padding-bottom: 48px; }
+  .experience__intro { margin: 20px 0 22px; }
+  .experience__toolbar { padding-inline: 14px; }
+  .experience__screen { aspect-ratio: 4 / 3; min-height: 280px; }
+  .experience__controls { padding: 18px; }
+  .experience__button { width: 100%; }
+  .experience__actions { flex-direction: column; }
+}

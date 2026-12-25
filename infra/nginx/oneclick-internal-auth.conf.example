@@ -1,0 +1,3 @@
+# Create /etc/nginx/oneclick-internal-auth.conf with a new random token.
+# The value must match INTERNAL_AUTH_TOKEN in /etc/oneclick/backend.env.
+proxy_set_header X-Internal-Auth "REPLACE_WITH_RANDOM_HEX_TOKEN";
