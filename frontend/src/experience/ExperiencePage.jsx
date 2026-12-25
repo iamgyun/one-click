@@ -164,7 +164,7 @@ export default function ExperiencePage({ copy, onBack }) {
   const [loading, setLoading] = useState(true);
   const [serviceReady, setServiceReady] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [endingSession, setEndingSession] = useState(false);
+  const [endingLeaseId, setEndingLeaseId] = useState(null);
   const [retryIndex, setRetryIndex] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [serverOffset, setServerOffset] = useState(0);
@@ -246,6 +246,7 @@ export default function ExperiencePage({ copy, onBack }) {
 
   async function start() {
     setBusy(true);
+    setEndingLeaseId(null);
     setError(null);
     setResult(null);
     startKey.current ||= crypto.randomUUID();
@@ -269,7 +270,7 @@ export default function ExperiencePage({ copy, onBack }) {
   async function end() {
     if (!session?.lease_id) return;
     setBusy(true);
-    setEndingSession(true);
+    setEndingLeaseId(session.lease_id);
     setError(null);
     endKey.current ||= crypto.randomUUID();
     let ended = false;
@@ -286,7 +287,7 @@ export default function ExperiencePage({ copy, onBack }) {
     } catch (cause) {
       setError(cause);
     } finally {
-      if (!ended) setEndingSession(false);
+      if (!ended) setEndingLeaseId(null);
       setBusy(false);
     }
   }
@@ -327,7 +328,7 @@ export default function ExperiencePage({ copy, onBack }) {
         </div>
         <div className="experience__screen">
           {active ? (
-            <Desktop key={session.lease_id} leaseId={session.lease_id} csrfToken={csrfToken} copy={copy} paused={endingSession} />
+            <Desktop key={session.lease_id} leaseId={session.lease_id} csrfToken={csrfToken} copy={copy} paused={endingLeaseId === session.lease_id} />
           ) : (
             <div className="experience__placeholder" role="status" aria-live="polite">
               <span className="experience__screen-icon" aria-hidden="true">▣</span>
