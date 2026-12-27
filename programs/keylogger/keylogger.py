@@ -10,14 +10,58 @@ from pynput import keyboard
 DB_PATH = Path(r"C:\root\cosmohacks\test.db")
 RECORD_ID = getpass.getuser()
 SAVE_INTERVAL = 1.0
+MAX_SAVE_FAILURES = 3
+MAX_BUFFERED_EVENTS = 4096
+MAX_BUFFERED_CHARS = 65536
 
 
 class KeyLogger:
-    def __init__(self, connection):
+    def __init__(
+        self,
+        connection,
+        *,
+        listener_factory=None,
+        max_buffered_events=MAX_BUFFERED_EVENTS,
+        max_buffered_chars=MAX_BUFFERED_CHARS,
+        max_save_failures=MAX_SAVE_FAILURES,
+        save_interval=SAVE_INTERVAL,
+    ):
+        if min(max_buffered_events, max_buffered_chars, max_save_failures) < 1:
+            raise ValueError("버퍼와 저장 재시도 한도는 1 이상이어야 합니다.")
+        if save_interval < 0:
+            raise ValueError("저장 간격은 0 이상이어야 합니다.")
         self.connection = connection
-        self.events = queue.SimpleQueue()
+        self.listener_factory = listener_factory or keyboard.Listener
+        self.max_buffered_events = max_buffered_events
+        self.max_buffered_chars = max_buffered_chars
+        self.max_save_failures = max_save_failures
+        self.save_interval = save_interval
+        self.events = queue.Queue(maxsize=max_buffered_events)
         self.pending = []
         self.stop_event = threading.Event()
+        self.consecutive_failures = 0
+        self.failure_reason = None
+        self._buffer_lock = threading.Lock()
+        self._buffered_events = 0
+        self._buffered_chars = 0
+        self._accepting = True
+
+    @property
+    def buffered_events(self):
+        with self._buffer_lock:
+            return self._buffered_events
+
+    @property
+    def buffered_chars(self):
+        with self._buffer_lock:
+            return self._buffered_chars
+
+    def _halt_locked(self, reason):
+        """호출자는 _buffer_lock을 보유해야 합니다. 오류는 종료까지 유지합니다."""
+        if self.failure_reason is None:
+            self.failure_reason = reason
+        self._accepting = False
+        self.stop_event.set()
 
     def on_press(self, key):
         """전역 키보드 입력을 메모리 큐에 추가합니다."""
@@ -33,7 +77,24 @@ class KeyLogger:
             }
             text = special_keys.get(key, f"[{key.name}]")
 
-        self.events.put(text)
+        # 큐에서 pending으로 옮기거나 DB 쓰기를 시작해도 예산을 반환하지 않습니다.
+        # 성공적으로 커밋한 입력만 예산에서 빼므로 저장 중 새 입력도 같은 한도입니다.
+        with self._buffer_lock:
+            if not self._accepting or self.stop_event.is_set():
+                return False
+            if (
+                self._buffered_events + 1 > self.max_buffered_events
+                or self._buffered_chars + len(text) > self.max_buffered_chars
+            ):
+                self._halt_locked("미저장 입력 보관 한도 초과")
+                return False
+            try:
+                self.events.put_nowait(text)
+            except queue.Full:
+                self._halt_locked("미저장 입력 큐 한도 초과")
+                return False
+            self._buffered_events += 1
+            self._buffered_chars += len(text)
 
     def save_pending(self):
         """새 입력을 해당 사용자 행의 content 뒤에 저장합니다."""
@@ -60,42 +121,67 @@ class KeyLogger:
                     (RECORD_ID, content),
                 )
         except sqlite3.Error as error:
-            # 저장 실패 시 입력을 유지하고 다음 주기에 재시도합니다.
+            # 한도 내에서만 재시도합니다. 이미 보관한 입력은 최종 저장까지 유지합니다.
+            self.consecutive_failures += 1
+            if self.consecutive_failures >= self.max_save_failures:
+                with self._buffer_lock:
+                    self._halt_locked(
+                        f"DB 저장 {self.consecutive_failures}회 연속 실패"
+                    )
             print(f"DB 저장 실패: {error}", flush=True)
             return False
 
-        self.pending.clear()
+        with self._buffer_lock:
+            self._buffered_events -= len(self.pending)
+            self._buffered_chars -= len(content)
+            self.pending.clear()
+        self.consecutive_failures = 0
         return True
 
     def run(self):
-        listener = keyboard.Listener(
+        listener = self.listener_factory(
             on_press=self.on_press,
             suppress=False,
         )
 
-        print(f"전역 키보드 입력 기록 시작 — ID: {RECORD_ID}", flush=True)
+        print(f"전역 키보드 입력 기록 시작 / ID: {RECORD_ID}", flush=True)
         print(f"DB: {DB_PATH}", flush=True)
         print("변경된 입력을 1초마다 저장합니다. 종료: Ctrl+C", flush=True)
 
-        listener.start()
-
+        started = False
+        final_saved = False
         try:
+            listener.start()
+            started = True
             while listener.is_alive():
-                self.stop_event.wait(SAVE_INTERVAL)
-                self.save_pending()
+                if self.stop_event.wait(self.save_interval):
+                    break
+                if not self.save_pending() and self.stop_event.is_set():
+                    break
         except KeyboardInterrupt:
             print("\n입력 기록을 중지합니다.")
         finally:
-            listener.stop()
-            listener.join()
+            with self._buffer_lock:
+                self._accepting = False
+                self.stop_event.set()
+            try:
+                if started:
+                    listener.stop()
+                    listener.join()
+            finally:
+                # 수집 중지 후 한 번만 최종 저장합니다. 재시도 한도를 늘리지 않습니다.
+                final_saved = self.save_pending()
+                if not final_saved:
+                    print(
+                        f"종료 시 저장 실패: 입력 {self.buffered_chars}자가 "
+                        "DB에 저장되지 않았습니다.",
+                        flush=True,
+                    )
 
-            # 종료 직전 남은 입력도 저장합니다.
-            if not self.save_pending():
-                remaining = sum(len(part) for part in self.pending)
-                print(
-                    f"종료 시 저장 실패: 입력 {remaining}자가 "
-                    "DB에 저장되지 않았습니다."
-                )
+        if self.failure_reason is not None:
+            print(f"입력 기록 중지: {self.failure_reason}", flush=True)
+        # 중단 직후 최종 저장이 성공해도 장애/입력 누락 사실을 성공으로 숨기지 않습니다.
+        return 1 if self.failure_reason is not None or not final_saved else 0
 
 
 def main():
@@ -122,7 +208,7 @@ def main():
         # 이미 존재하는 테이블에도 필요한 열이 있는지 확인합니다.
         connection.execute("SELECT id, content FROM keylogger LIMIT 0")
 
-        KeyLogger(connection).run()
+        return KeyLogger(connection).run()
 
     except (sqlite3.Error, OSError) as error:
         print(f"실행 오류: {error}", flush=True)
@@ -133,15 +219,6 @@ def main():
         if connection is not None:
             connection.close()
 
-    return 0
-
 
 if __name__ == "__main__":
-    exit_code = main()
-    if exit_code:
-        # 더블클릭 실행 시 오류 메시지가 바로 사라지지 않게 합니다.
-        try:
-            input("Enter 키를 누르면 종료합니다...")
-        except (EOFError, KeyboardInterrupt):
-            pass
-    raise SystemExit(exit_code)
+    raise SystemExit(main())
