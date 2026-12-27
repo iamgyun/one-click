@@ -2,7 +2,9 @@
 
 QR로 접속해 실제 VM 화면을 조작하며 보안 위협과 대응 방법을 배우는 체험 게임입니다.
 
-현재는 **FastAPI 백엔드와 익명 세션·단일 VM 사용권 관리**를 구현한 단계입니다. 설정·DB 마이그레이션, 참가자 쿠키·CSRF·Origin 검증, 사용권 배정과 화면 접속 인증 API를 실행할 수 있습니다. 실제 VM 준비 확인·활성화, 화면 중계, 종료·자동 초기화와 게임 UI는 후속 작업입니다.
+현재 React와 Vite로 만든 **체험 시작 화면**을 PC와 모바일에서 확인할 수 있습니다. 한국어와 영어를 전환할 수 있으며, 시작 화면의 세션 API 연동과 VM 화면 연결은 준비 중입니다.
+
+**FastAPI 백엔드와 익명 세션·단일 VM 사용권 관리**도 구현되어 있습니다. 설정·DB 마이그레이션, 참가자 쿠키·CSRF·Origin 검증, 사용권 배정과 화면 접속 인증 API를 실행할 수 있습니다. 실제 VM 준비 확인·활성화, 화면 중계, 종료·자동 초기화와 체험 진행·결과 UI는 후속 작업입니다.
 
 #5의 선행 작업은 [PR #18](https://github.com/taehyeon-git/one-click/pull/18)에서 구현한 #1입니다. 실제 VM 준비·초기화와 연결 수명은 #6·#7에서 이어집니다.
 
@@ -60,7 +62,21 @@ flowchart LR
 2. [팀 역할과 작업 목록](docs/team-plan.md)에서 본인의 담당 이슈와 선행 작업을 확인합니다.
 3. [협업 규칙](CONTRIBUTING.md)을 읽고, 담당 이슈의 작업 브랜치를 생성합니다.
 4. [API 계약](docs/api.md)의 구현 완료 경로와 예정 경로를 구분해 프론트엔드와 백엔드의 연결 규격을 맞춥니다.
-5. 백엔드는 [실행 안내](backend/README.md)대로 시작합니다. 나머지 영역은 담당 폴더에 앱을 초기화하면서 실행 명령과 의존성 잠금 파일을 추가합니다.
+5. 프론트엔드는 [설치 및 실행 안내](frontend/README.md#로컬-실행), 백엔드는 [실행 안내](backend/README.md)를 따릅니다. 다른 앱을 처음 구성할 때는 담당 폴더에 실행 방법과 의존성 잠금 파일을 추가합니다.
+
+### 프론트엔드 실행
+
+저장소 루트에서 다음 명령을 실행한 뒤 [로컬 시작 화면](http://127.0.0.1:5173/)을 엽니다.
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+시작 화면과 언어 전환은 API 서버나 VM 없이 확인할 수 있습니다.
+
+### 백엔드 실행
 
 Python 3.14와 uv 0.14.0을 준비한 뒤 저장소 루트에서 실행합니다.
 
@@ -74,7 +90,7 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 위는 PowerShell 명령입니다. macOS/Linux는 `.env`가 없을 때 `cp .env.example .env`로 복사하고 같은 uv 명령을 실행합니다. 예시의 `COOKIE_SECURE=false`는 HTTP 루프백 개발 전용입니다. 운영 환경은 HTTPS와 `COOKIE_SECURE=true`가 필요합니다.
 
-<http://127.0.0.1:8000/docs>에서 현재 API를 확인할 수 있습니다. [세션 생성·조회 예제](backend/README.md)는 VM 없이 실행할 수 있습니다. 새 DB의 VM은 `RESETTING`이므로 시작은 409를 반환하며, 실제 준비를 확인하는 #6·#7 연동 전에는 화면 조작을 시작하지 않습니다. 루트 `.env.example`은 향후 서비스 연결 설계용이며 현재 로더가 읽지 않습니다. 프론트엔드 및 Docker Compose 실행 명령은 아직 제공하지 않습니다.
+<http://127.0.0.1:8000/docs>에서 현재 API를 확인할 수 있습니다. [세션 생성·조회 예제](backend/README.md)는 VM 없이 실행할 수 있습니다. 새 DB의 VM은 `RESETTING`이므로 시작은 409를 반환하며, 실제 준비를 확인하는 #6·#7 연동 전에는 화면 조작을 시작하지 않습니다. 루트 `.env.example`은 향후 서비스 연결 설계용이며 현재 로더가 읽지 않습니다. Docker Compose 실행 명령은 아직 제공하지 않습니다.
 
 ## 폴더
 
@@ -86,7 +102,7 @@ one-click/
 ├── infra/            # Nginx·사설망·배포 구성
 ├── scenarios/        # 체험 시나리오와 가짜 데이터 규칙
 ├── docs/             # 구조, API, 팀 작업, 시연 체크리스트
-├── .github/          # 이슈·PR 템플릿과 백엔드 CI
+├── .github/          # 이슈·PR 템플릿과 프론트엔드·백엔드 CI
 ├── .env.example      # 향후 서비스 연결 설정 초안
 └── CONTRIBUTING.md   # 협업 규칙
 ```
@@ -104,6 +120,7 @@ one-click/
 
 - [구조 설계와 세션 수명](docs/architecture.md)
 - [API 계약과 구현 상태](docs/api.md)
+- [프론트엔드 실행과 검증](frontend/README.md)
 - [백엔드 실행과 검증](backend/README.md)
 - [4인 역할 분담과 작업 목록](docs/team-plan.md)
 - [체험 시나리오](scenarios/README.md)
