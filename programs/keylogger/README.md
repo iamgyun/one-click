@@ -18,7 +18,8 @@ PR #21 리뷰에서 지적된 저장 실패와 메모리 대기열 처리를 수
 
 ```text
 빌드 환경: Windows x64 / Python 3.14.11 / pynput 1.8.2 / PyInstaller 6.22.3
-SHA-256: cb76a5cfed7a78bb028f54e0ff320a8ddb0eb8b6f55f2b37ef5039d647a5acb6
+빌드 형식: Windows x64 windowed (콘솔 창 없음)
+SHA-256: c4bdbb4ad3a8226985e5d0c844c09bd124cf3336675a643a023d9301f5365630
 ```
 
 PowerShell에서 `Get-FileHash .\keylogger.exe -Algorithm SHA256`으로 확인할 수 있습니다. 이 값은 파일의 동일성을 확인하기 위한 것입니다.
@@ -28,11 +29,21 @@ PowerShell에서 `Get-FileHash .\keylogger.exe -Algorithm SHA256`으로 확인�
 ## 실행과 종료
 
 1. 실습용 Windows PC/VM으로 `keylogger.exe`를 복사해 실행합니다.
-2. 콘솔 창에서 기록 시작, 사용자 ID, DB 경로를 확인합니다.
+2. 별도 창, 콘솔, 트레이 아이콘이나 브라우저가 열리지 않습니다. 실행 여부는 작업 관리자에서 `keylogger.exe` 프로세스로 확인합니다.
 3. 예시 문자열을 입력하면 약 1초마다 해당 사용자의 `content` 뒤에 추가됩니다.
-4. 종료할 때는 프로그램 콘솔에서 **Ctrl+C**를 누릅니다.
+4. 종료할 때는 작업 관리자에서 해당 `keylogger.exe`의 **프로세스 트리를 종료**합니다.
 
-Python을 따로 설치할 필요는 없습니다. 실행 계정에는 아래 경로의 생성·쓰기 권한이 필요합니다.
+Python을 따로 설치할 필요는 없습니다. Windows 시작 프로그램이나 자동 재실행을 등록하지 않습니다. 실행 계정에는 DB와 아래 로그 경로의 생성·쓰기 권한이 필요합니다.
+
+작업 관리자에서 강제 종료하면 마지막 저장과 프로그램의 정상 종료 코드를 보장할 수 없으며, 아직 저장되지 않은 입력이 유실될 수 있습니다.
+
+## 상태와 오류 로그
+
+- 위치: `%LOCALAPPDATA%\OneClickKeylogger\keylogger.log`
+- 보관: 파일당 256 KiB, 백업 1개(`keylogger.log.1`)
+- 내용: 실행 상태와 오류 정보. 입력 원문은 로그에 기록하지 않습니다.
+
+백그라운드 진입점 `run_background(log_path=None)`이 로그를 준비합니다. 실행·저장 오류는 콘솔 출력 대신 이 로그에서 확인합니다.
 
 ## 저장 실패와 종료 상태
 
@@ -76,7 +87,7 @@ py -3.14 -m venv .venv
 EXE를 새로 빌드하려면 다음 명령을 사용합니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --console --noupx --collect-submodules pynput --name keylogger --distpath dist --workpath build/work --specpath build keylogger.py
+.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm --onefile --windowed --noupx --collect-submodules pynput --name keylogger --distpath dist --workpath build/work --specpath build keylogger.py
 .\.venv\Scripts\python.exe tools/verify_build.py dist/keylogger.exe
 Copy-Item -LiteralPath dist/keylogger.exe -Destination keylogger.exe
 ```
@@ -92,9 +103,9 @@ Copy-Item -LiteralPath dist/keylogger.exe -Destination keylogger.exe
 
 ## 확인 범위
 
-- 수정 소스 자동 테스트: 17개 통과. 최종 저장 실패, 연속 실패, 이벤트·문자 한도, 저장 중 동시 입력, 실제 SQLite 잠금 및 COMMIT 실패 후 롤백·회복을 검증했습니다.
-- 재빌드 EXE: Windows x64 콘솔 형식과 수정 소스의 코드 객체 일치를 확인했습니다(빌드 경로 제외).
-- EXE에 내장된 코드에도 동일한 회귀 테스트 17개가 통과했습니다. 검증 도구는 Windows 실행 파일이나 실제 키보드 리스너를 시작하지 않습니다.
+- 수정 소스 자동 테스트: 25개 통과. 기존 저장 실패·이벤트 및 문자 한도 17개에 표준출력/오류가 없는 실행, 로그 회전·원문 비노출, 오류 코드 및 로그 핸들러 정리 등 8개를 추가했습니다.
+- 재빌드 EXE: Windows x64 windowed 형식(PE subsystem 2, 콘솔 없음)과 수정 소스의 코드 객체 일치를 확인했습니다(빌드 경로 제외).
+- EXE 내장 코드에도 동일한 회귀 테스트 25개가 통과했습니다. 검증 도구는 Windows 실행 파일이나 실제 키보드 리스너를 시작하지 않습니다.
 - 재빌드 EXE의 실제 VM 입력 테스트는 아직 수행하지 않았습니다.
 
 라이브러리: [pynput](https://github.com/moses-palmer/pynput), [PyInstaller](https://github.com/pyinstaller/pyinstaller). 각 라이브러리의 라이선스와 배포 조건은 해당 프로젝트를 따릅니다.

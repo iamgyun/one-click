@@ -28,8 +28,8 @@ def normalize(code):
 def main():
     executable = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "keylogger.exe"
     with pefile.PE(str(executable), fast_load=True) as pe:
-        if pe.FILE_HEADER.Machine != 0x8664 or pe.OPTIONAL_HEADER.Subsystem != 3:
-            raise RuntimeError("Expected a Windows x64 console executable")
+        if pe.FILE_HEADER.Machine != 0x8664 or pe.OPTIONAL_HEADER.Subsystem != 2:
+            raise RuntimeError("Expected a Windows x64 windowed executable (no console)")
     archive = CArchiveReader(str(executable))
     if "python314.dll" not in archive.toc or sys.version_info[:2] != (3, 14):
         raise RuntimeError("Use Python 3.14 to verify this Python 3.14 bundle")
@@ -37,7 +37,7 @@ def main():
     source = compile((ROOT / "keylogger.py").read_bytes(), "keylogger.py", "exec")
     if normalize(bundled) != normalize(source):
         raise RuntimeError("Packaged code does not match keylogger.py; rebuild the EXE")
-    print("Windows x64 console / packaged source match: PASS", flush=True)
+    print("Windows x64 windowed (no console) / packaged source match: PASS", flush=True)
 
     spec = importlib.util.spec_from_file_location(
         "packaged_keylogger_tests", ROOT / "tests" / "test_keylogger.py"

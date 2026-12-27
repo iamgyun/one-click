@@ -2,6 +2,8 @@
 
 import importlib.util
 import io
+import logging
+import os
 import queue
 import sqlite3
 import sys
@@ -105,10 +107,13 @@ class ListenerFactory:
 class ControlledConnection:
     """Delegate to SQLite, optionally failing only the synthetic append operation."""
 
-    def __init__(self, connection, *, failures=(), before_write=None):
+    def __init__(
+        self, connection, *, failures=(), before_write=None, failure_message="synthetic write failure"
+    ):
         self.connection = connection
         self.failures = list(failures)
         self.before_write = before_write
+        self.failure_message = failure_message
         self.write_attempts = 0
         self.closed = False
 
@@ -125,7 +130,7 @@ class ControlledConnection:
             if self.before_write is not None:
                 self.before_write()
             if self.failures and self.failures.pop(0):
-                raise sqlite3.OperationalError("synthetic write failure")
+                raise sqlite3.OperationalError(self.failure_message)
         return self.connection.execute(sql, parameters)
 
     def close(self):
@@ -139,6 +144,14 @@ class KeyLoggerSafetyTests(unittest.TestCase):
         output_patch = mock.patch("sys.stdout", self.output)
         output_patch.start()
         self.addCleanup(output_patch.stop)
+        process_logger = logging.getLogger("one_click.keylogger")
+        logger_state = (
+            list(process_logger.handlers),
+            process_logger.level,
+            process_logger.propagate,
+            process_logger.disabled,
+        )
+        self.addCleanup(self.restore_logger, process_logger, logger_state)
         self.subject = load_subject()
         self.directory = tempfile.TemporaryDirectory(prefix="keylogger-safety-test-")
         self.addCleanup(self.directory.cleanup)
@@ -154,6 +167,18 @@ class KeyLoggerSafetyTests(unittest.TestCase):
                 "CREATE TABLE keylogger ("
                 "id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL DEFAULT '')"
             )
+
+    @staticmethod
+    def restore_logger(logger, state):
+        handlers, level, propagate, disabled = state
+        for handler in list(logger.handlers):
+            if handler not in handlers:
+                logger.removeHandler(handler)
+                handler.close()
+        logger.handlers[:] = handlers
+        logger.setLevel(level)
+        logger.propagate = propagate
+        logger.disabled = disabled
 
     def logger(self, connection=None, **kwargs):
         kwargs.setdefault("listener_factory", forbidden_listener)
@@ -451,6 +476,157 @@ class KeyLoggerSafetyTests(unittest.TestCase):
         self.assertEqual(opened[0].write_attempts, 1)
         self.assertEqual(factory.instance.lifecycle, ["start", "stop", "join"])
         self.assertEqual(self.saved(), "")
+
+    def test_background_runs_without_standard_streams_and_omits_input_and_account(self):
+        secret = "SYNTHETIC_PRIVATE_KEY_INPUT_83"
+        self.subject.RECORD_ID = "SYNTHETIC_WINDOWS_ACCOUNT_26"
+        factory = ListenerFactory(secret, alive_checks=0)
+        log_path = Path(self.directory.name) / "logs" / "keylogger.log"
+        real_handler_factory = self.subject.RotatingFileHandler
+        created_handlers = []
+
+        def capture_handler(*args, **kwargs):
+            handler = real_handler_factory(*args, **kwargs)
+            created_handlers.append(handler)
+            return handler
+
+        with mock.patch.object(self.subject.keyboard, "Listener", factory):
+            with mock.patch.object(self.subject, "RotatingFileHandler", side_effect=capture_handler):
+                with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                    result = self.subject.run_background(log_path)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.saved(), secret)
+        self.assertEqual(factory.instance.lifecycle, ["start", "stop", "join"])
+        content = log_path.read_text(encoding="utf-8")
+        self.assertTrue(content.strip())
+        self.assertNotIn(secret, content)
+        self.assertNotIn(self.subject.RECORD_ID, content)
+        self.assertEqual(len(created_handlers), 1)
+        self.assertIsNone(created_handlers[0].stream)
+        self.assertNotIn(created_handlers[0], self.subject.LOGGER.handlers)
+        self.assertFalse(self.subject.LOGGER.propagate)
+
+    def test_background_final_save_failure_without_streams_returns_one_and_redacts_error(self):
+        secret_input = "SYNTHETIC_UNSAVED_INPUT_64"
+        secret_error = "SYNTHETIC_DB_EXCEPTION_DETAILS_17"
+        self.subject.RECORD_ID = "SYNTHETIC_WINDOWS_ACCOUNT_91"
+        factory = ListenerFactory(secret_input, alive_checks=0)
+        log_path = Path(self.directory.name) / "keylogger.log"
+        real_connect = sqlite3.connect
+        opened = []
+
+        def connect_temp_only(path, *args, **kwargs):
+            self.assertEqual(Path(path).resolve(), self.db_path.resolve())
+            connection = ControlledConnection(
+                real_connect(path, *args, **kwargs),
+                failures=[True],
+                failure_message=secret_error,
+            )
+            opened.append(connection)
+            return connection
+
+        with mock.patch.object(self.subject.sqlite3, "connect", side_effect=connect_temp_only):
+            with mock.patch.object(self.subject.keyboard, "Listener", factory):
+                with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                    result = self.subject.run_background(log_path)
+        self.assertEqual(result, 1)
+        self.assertEqual(self.saved(), "")
+        self.assertEqual(len(opened), 1)
+        self.assertTrue(opened[0].closed)
+        self.assertEqual(opened[0].write_attempts, 1)
+        content = log_path.read_text(encoding="utf-8")
+        self.assertIn("OperationalError", content)
+        for private_value in (secret_input, secret_error, self.subject.RECORD_ID):
+            self.assertNotIn(private_value, content)
+
+    def test_background_database_startup_failure_is_sanitized_without_streams(self):
+        private_details = "SYNTHETIC_DB_STARTUP_DETAILS_73"
+        log_path = Path(self.directory.name) / "keylogger.log"
+        factory = ListenerFactory(alive_checks=0)
+        with mock.patch.object(
+            self.subject.sqlite3, "connect", side_effect=sqlite3.OperationalError(private_details)
+        ):
+            with mock.patch.object(self.subject.keyboard, "Listener", factory):
+                with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                    result = self.subject.run_background(log_path)
+        self.assertEqual(result, 1)
+        self.assertIsNone(factory.instance)
+        content = log_path.read_text(encoding="utf-8")
+        self.assertIn("OperationalError", content)
+        self.assertNotIn(private_details, content)
+
+    def test_background_logging_configuration_failure_does_not_start_main(self):
+        blocking_file = Path(self.directory.name) / "not-a-directory"
+        blocking_file.write_text("synthetic", encoding="utf-8")
+        with mock.patch.object(self.subject, "main") as main:
+            with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                result = self.subject.run_background(blocking_file / "keylogger.log")
+        self.assertEqual(result, 1)
+        main.assert_not_called()
+
+    def test_background_unexpected_error_logs_only_type_and_closes_handler(self):
+        private_details = "SYNTHETIC_UNEXPECTED_EXCEPTION_DETAILS_58"
+        log_path = Path(self.directory.name) / "keylogger.log"
+        real_handler_factory = self.subject.RotatingFileHandler
+        handlers = []
+
+        def capture_handler(*args, **kwargs):
+            handler = real_handler_factory(*args, **kwargs)
+            handlers.append(handler)
+            return handler
+
+        with mock.patch.object(self.subject, "main", side_effect=RuntimeError(private_details)) as main:
+            with mock.patch.object(self.subject, "RotatingFileHandler", side_effect=capture_handler):
+                with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                    result = self.subject.run_background(log_path)
+        self.assertEqual(result, 1)
+        main.assert_called_once_with()
+        content = log_path.read_text(encoding="utf-8")
+        self.assertIn("RuntimeError", content)
+        self.assertNotIn(private_details, content)
+        self.assertNotIn("Traceback", content)
+        self.assertEqual(len(handlers), 1)
+        self.assertIsNone(handlers[0].stream)
+        self.assertNotIn(handlers[0], self.subject.LOGGER.handlers)
+
+    def test_background_preserves_main_exit_codes_and_logger_configuration(self):
+        self.subject.LOGGER.setLevel(logging.WARNING)
+        previous_handlers = list(self.subject.LOGGER.handlers)
+        for exit_code in (0, 1, 7):
+            with self.subTest(exit_code=exit_code):
+                path = Path(self.directory.name) / f"status-{exit_code}.log"
+                with mock.patch.object(self.subject, "main", return_value=exit_code) as main:
+                    self.assertEqual(self.subject.run_background(path), exit_code)
+                main.assert_called_once_with()
+                self.assertEqual(self.subject.LOGGER.level, logging.WARNING)
+                self.assertEqual(self.subject.LOGGER.handlers, previous_handlers)
+
+    def test_background_rotates_at_256_kib_with_only_one_backup(self):
+        log_path = Path(self.directory.name) / "keylogger.log"
+
+        def emit_synthetic_statuses():
+            for index in range(700):
+                self.subject.LOGGER.info("synthetic-status-%04d %s", index, "x" * 1000)
+            return 0
+
+        with mock.patch.object(self.subject, "main", side_effect=emit_synthetic_statuses):
+            self.assertEqual(self.subject.run_background(log_path), 0)
+        files = sorted(log_path.parent.glob("keylogger.log*"))
+        self.assertEqual([path.name for path in files], ["keylogger.log", "keylogger.log.1"])
+        for path in files:
+            self.assertGreater(path.stat().st_size, 0)
+            self.assertLessEqual(path.stat().st_size, 256 * 1024)
+            path.read_text(encoding="utf-8")
+        self.assertIn("synthetic-status-0699", log_path.read_text(encoding="utf-8"))
+
+    def test_background_default_log_location_uses_temporary_localappdata(self):
+        local_data = Path(self.directory.name) / "local-app-data"
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(local_data)}):
+            with mock.patch.object(self.subject, "main", return_value=0):
+                self.assertEqual(self.subject.run_background(), 0)
+        expected = local_data / "OneClickKeylogger" / "keylogger.log"
+        self.assertTrue(expected.is_file())
+        self.assertTrue(expected.read_text(encoding="utf-8").strip())
 
 
 if __name__ == "__main__":
