@@ -7,7 +7,10 @@
   <meta name="theme-color" content="#090304">
   <title>HACKER'S MONITOR</title>
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/login.css">
+  <script src="/auth-session.js" defer></script>
   <script src="/replay-keys.js" defer></script>
+  <script src="/diagnostics.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -28,6 +31,7 @@
           <span>전체 화면</span>
         </button>
       </div>
+      <div class="auth-controls"><span class="auth-remaining" id="session-remaining">로그인 상태 확인 중</span><button class="auth-logout" id="logout-button" type="button">로그아웃</button></div>
     </header>
 
     <div class="connection-banner" id="connection-banner" role="status" hidden>
@@ -35,6 +39,15 @@
       <span id="connection-message">연결을 확인하고 있습니다.</span>
       <button id="retry-button" type="button">다시 연결</button>
     </div>
+
+    <section class="diagnostics-banner" id="diagnostics-banner" data-state="unavailable" role="status" aria-live="polite" aria-atomic="true">
+      <span class="diagnostics-symbol" aria-hidden="true">!</span>
+      <div class="diagnostics-content">
+        <div class="diagnostics-heading"><strong id="diagnostics-title">키로거 로그 [확인 불가]</strong><span id="diagnostics-time">기록 시각 없음</span></div>
+        <p id="diagnostics-message">키로거 진단 기록을 확인하고 있습니다.</p>
+        <p class="diagnostics-previous" id="diagnostics-previous" hidden></p>
+      </div>
+    </section>
 
     <main class="workspace">
       <section class="terminal-panel" aria-labelledby="terminal-title">

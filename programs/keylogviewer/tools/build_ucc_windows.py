@@ -1,10 +1,12 @@
 """Build the standalone background Windows executable with all viewer assets."""
 
 from pathlib import Path
+import marshal
 import shutil
 import struct
 import subprocess
 import sys
+import types
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -35,17 +37,36 @@ def verify_background_bundle(path: Path) -> None:
 
     bundle = CArchiveReader(str(path))
     module_archive = next(name for name in bundle.toc if name.endswith('.pyz'))
-    modules = bundle.open_embedded_archive(module_archive).toc
-    if 'ucc_viewer.background' not in modules:
-        raise RuntimeError('Background server entry point is missing')
+    archive = bundle.open_embedded_archive(module_archive)
+    modules = archive.toc
+    for module in ['ucc_viewer', 'ucc_viewer.background', 'ucc_viewer.server',
+                   'ucc_viewer.diagnostics', 'ucc_viewer.auth', 'ucc_viewer.tls']:
+        if module not in modules:
+            raise RuntimeError(f'Required background module is missing: {module}')
+        relative = module.replace('.', '/') + '.py' if module != 'ucc_viewer' else 'ucc_viewer/__init__.py'
+        expected = compile((ROOT / relative).read_bytes(), relative, 'exec', dont_inherit=True)
+        if normalized_code(archive.extract(module)) != normalized_code(expected):
+            raise RuntimeError(f'Bundled Python code is stale: {module}')
+    entry = compile((ROOT / 'ucc_viewer/windows_entry.py').read_bytes(), 'windows_entry.py', 'exec', dont_inherit=True)
+    if normalized_code(marshal.loads(bundle.extract('windows_entry'))) != normalized_code(entry):
+        raise RuntimeError('Bundled entry point is stale')
     if any(name == 'ucc_viewer.launcher' or name == 'webbrowser'
            or name == 'tkinter' or name.startswith('tkinter.') for name in modules):
         raise RuntimeError('Background package must not include the GUI launcher or browser opener')
     names = {name.replace('\\', '/'): name for name in bundle.toc}
-    for asset in ['index.html', 'app.css', 'app.js', 'replay-keys.js', 'skull-emblem.png']:
+    for asset in ['index.html', 'app.css', 'app.js', 'diagnostics.js', 'replay-keys.js',
+                  'skull-emblem.png', 'login.html', 'login.js', 'login.css', 'auth-session.js']:
         name = f'ucc_viewer/static/{asset}'
         if bundle.extract(names[name]) != (ROOT / name).read_bytes():
             raise RuntimeError(f'Bundled asset is stale: {asset}')
+
+
+def normalized_code(code):
+    """Compare source and bundled code recursively, ignoring build-only paths."""
+    if not isinstance(code, types.CodeType):
+        return code
+    constants = tuple(normalized_code(value) for value in code.co_consts)
+    return code.replace(co_filename='<source>', co_consts=constants)
 
 
 def main() -> None:

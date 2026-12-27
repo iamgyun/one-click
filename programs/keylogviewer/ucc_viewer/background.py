@@ -18,6 +18,8 @@ from pathlib import Path
 import sqlite3
 
 from .server import SQLiteContentSource, ViewerError, create_server, ipv4_host
+from .auth import AuthConfigurationError
+from .tls import TLSConfigurationError
 
 
 DEFAULT_DB = Path(r"C:\root\cosmohacks\test.db")
@@ -118,7 +120,11 @@ def _close_logger(logger: logging.Logger) -> bool:
 def _log_error(logger: logging.Logger, exc: Exception, config: BackgroundConfig | None = None) -> None:
     """Log only fixed descriptions and error types, never DB contents/tracebacks."""
     code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
-    if isinstance(exc, FileNotFoundError):
+    if isinstance(exc, AuthConfigurationError):
+        message = "운영자 인증 설정을 확인하세요. auth.json 또는 최초 설정용 initial-password.txt가 필요합니다."
+    elif isinstance(exc, TLSConfigurationError):
+        message = "HTTPS 인증서 설정을 확인하세요. 인증서·키·지문 파일의 누락 또는 만료 시 서버를 시작하지 않습니다."
+    elif isinstance(exc, FileNotFoundError):
         message = "DB 파일을 찾을 수 없습니다. C:\\root\\cosmohacks\\test.db 위치를 확인하세요."
     elif isinstance(exc, sqlite3.Error):
         message = "SQLite DB를 읽을 수 없습니다. 파일 손상·읽기 권한·잠금 상태를 확인하세요."

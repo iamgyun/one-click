@@ -21,6 +21,7 @@ from ucc_viewer.launcher import (
 )
 from ucc_viewer import launcher
 from ucc_viewer.server import ViewerError
+from http_fixture import local_test_server
 
 
 class LauncherFixture(unittest.TestCase):
@@ -44,7 +45,7 @@ class LauncherFixture(unittest.TestCase):
         return LaunchConfig(**values)
 
     def controller(self):
-        controller = ServerController()
+        controller = ServerController(server_factory=local_test_server)
         self.addCleanup(self.close_controller, controller)
         return controller
 

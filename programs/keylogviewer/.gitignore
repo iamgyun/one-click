@@ -21,6 +21,11 @@ config.local*.json
 *.log
 *.log.*
 logs/
+auth.json
+initial-password.txt
+server-cert.pem
+server-key.pem
+certificate-info.txt
 
 # Python and test caches
 .venv/

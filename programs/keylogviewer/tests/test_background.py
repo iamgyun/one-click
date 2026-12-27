@@ -19,7 +19,7 @@ from urllib.request import urlopen
 
 from ucc_viewer import background, windows_entry
 from ucc_viewer.background import BackgroundConfig, WindowsSessionMutex
-from ucc_viewer.server import create_server
+from http_fixture import local_test_server as create_server
 
 
 class FakeMutex:
@@ -48,6 +48,9 @@ class BackgroundFixture(unittest.TestCase):
         environment = patch.dict("os.environ", {"LOCALAPPDATA": str(self.directory / "appdata")})
         environment.start()
         self.addCleanup(environment.stop)
+        server_patch = patch.object(background, "create_server", create_server)
+        server_patch.start()
+        self.addCleanup(server_patch.stop)
         self.database = self.directory / "기록.sqlite"
         self.log_path = self.directory / "logs" / "server.log"
         self.canary = "DB_BODY_MUST_NOT_APPEAR_IN_LOG_한글_97c4"

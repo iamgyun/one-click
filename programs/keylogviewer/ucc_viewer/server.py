@@ -11,13 +11,19 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import ssl
 import tempfile
 import threading
 from urllib.parse import parse_qs, urlsplit
 
+from .diagnostics import KeyloggerDiagnostics
+from .auth import AuthConfigurationError, load_auth
+from .tls import TLSConfigurationError, create_tls_context
+
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_ID = 2**63 - 1
 MAX_BATCH = 100
+_AUTO_TLS = object()
 
 
 class ViewerError(Exception):
@@ -209,20 +215,52 @@ def load_source(config_path: Path) -> SQLiteSource:
 
 
 def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
-                  host: str = "127.0.0.1") -> ThreadingHTTPServer:
+                  host: str = "127.0.0.1", *, diagnostics=None, auth=None,
+                  tls_context=_AUTO_TLS) -> ThreadingHTTPServer:
     host = ipv4_host(host)
     source.validate()
+    diagnostic_source = diagnostics if diagnostics is not None else KeyloggerDiagnostics()
+    authentication = auth if auth is not None else load_auth()
+    if tls_context is _AUTO_TLS:
+        tls_context = create_tls_context()
+    if tls_context is None and not IPv4Address(host).is_loopback:
+        raise ViewerError("외부 접속에는 HTTPS 인증서가 필요합니다.")
+    secure = tls_context is not None
+
+    class ViewerHTTPServer(ThreadingHTTPServer):
+        def get_request(self):
+            connection, address = super().get_request()
+            if tls_context is not None:
+                try:
+                    # Perform the handshake in the request thread, not the accept loop.
+                    connection = tls_context.wrap_socket(
+                        connection, server_side=True, do_handshake_on_connect=False)
+                except Exception:
+                    connection.close()
+                    raise
+            return connection, address
+
+        def handle_error(self, request, client_address):
+            # Malformed HTTP/TLS requests must not leak headers or credentials.
+            pass
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self) -> None:
+            self.request.settimeout(5)
+            if isinstance(self.request, ssl.SSLSocket):
+                self.request.do_handshake()
             super().setup()
-            self.connection.settimeout(5)
+            self.requires_auth = False
 
         def log_message(self, format: str, *args) -> None:
             # Polled records and local database paths are not written to access logs.
             pass
 
-        def send_body(self, code: int, body: bytes, content_type: str) -> None:
+        def send_body(self, code: int, body: bytes, content_type: str, headers=None) -> None:
+            # Recheck after potentially slow SQLite/file reads, before sending data.
+            if self.requires_auth and not authentication.verify_cookie(self.headers.get_all("Cookie", [])):
+                self.deny_auth()
+                return
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -230,16 +268,27 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             try:
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
-        def send_json(self, code: int, payload: dict) -> None:
-            self.send_body(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+        def send_json(self, code: int, payload: dict, headers=None) -> None:
+            self.send_body(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", headers)
 
-        def do_GET(self) -> None:
+        def deny_auth(self) -> None:
+            self.requires_auth = False
+            headers = {"Set-Cookie": authentication.expired_cookie_header(secure)}
+            if urlsplit(self.path).path in {"/", "/index.html"}:
+                headers["Location"] = "/login"
+                self.send_body(303, b"", "text/plain; charset=utf-8", headers)
+            else:
+                self.send_json(401, {"error": "운영자 로그인이 필요합니다.", "code": "AUTH_REQUIRED"}, headers)
+
+        def valid_host(self) -> bool:
             # Allow the address actually used to reach this socket, not arbitrary domains.
             host_headers = self.headers.get_all("Host", [])
             hostname = None
@@ -255,8 +304,80 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
             local_address = self.connection.getsockname()[0]
             if hostname not in {"127.0.0.1", "localhost", "::1", local_address}:
                 self.send_json(403, {"error": "서버를 실행한 VM/컴퓨터의 IP 주소 또는 서버가 안내한 접속 주소를 사용하세요."})
+                return False
+            return True
+
+        def do_POST(self) -> None:
+            if not self.valid_host():
+                return
+            origin = f"{'https' if secure else 'http'}://{self.headers['Host']}"
+            if self.headers.get_all("Origin", []) != [origin]:
+                self.send_json(403, {"error": "모니터 로그인 화면에서 요청하세요."})
                 return
             route = urlsplit(self.path)
+            if route.query or route.path not in {"/api/login", "/api/logout"}:
+                self.send_json(404, {"error": "페이지를 찾을 수 없습니다."})
+                return
+            if route.path == "/api/logout":
+                authentication.logout(self.headers.get_all("Cookie", []))
+                self.send_body(204, b"", "text/plain", {
+                    "Set-Cookie": authentication.expired_cookie_header(secure)})
+                return
+            lengths = self.headers.get_all("Content-Length", [])
+            if (self.headers.get_all("Transfer-Encoding", []) or len(lengths) != 1
+                    or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+                    or not 1 <= int(lengths[0]) <= 2048
+                    or self.headers.get_content_type() != "application/json"):
+                self.send_json(400, {"error": "로그인 요청 형식을 확인하세요."})
+                return
+            try:
+                data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"))
+                if (not isinstance(data, dict) or set(data) != {"password"}
+                        or not isinstance(data["password"], str)):
+                    raise ValueError()
+            except (ValueError, UnicodeError, OSError):
+                self.send_json(400, {"error": "로그인 요청 형식을 확인하세요."})
+                return
+            status, token = authentication.login(data["password"], self.client_address[0])
+            if status == 200:
+                self.send_json(200, {"ok": True, "expires_in": authentication.session_ttl}, {
+                    "Set-Cookie": authentication.cookie_header(token, secure)})
+            elif status == 429:
+                self.send_json(429, {"error": "로그인 시도가 많습니다. 1분 후 다시 시도하세요."}, {"Retry-After": "60"})
+            else:
+                self.send_json(401, {"error": "비밀번호를 확인하세요."})
+
+        def do_GET(self) -> None:
+            if not self.valid_host():
+                return
+            route = urlsplit(self.path)
+            public_routes = {
+                "/login": ("login.html", "text/html; charset=utf-8"),
+                "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+                "/login.css": ("login.css", "text/css; charset=utf-8"),
+            }
+            if route.path in public_routes:
+                name, content_type = public_routes[route.path]
+                try:
+                    self.send_body(200, (STATIC / name).read_bytes(), content_type)
+                except OSError:
+                    self.send_json(500, {"error": "로그인 화면 파일을 찾을 수 없습니다."})
+                return
+            if not authentication.verify_cookie(self.headers.get_all("Cookie", [])):
+                self.deny_auth()
+                return
+            self.requires_auth = True
+            if route.path == "/api/auth/status":
+                self.send_json(200, {"expires_in": authentication.remaining_seconds(self.headers.get_all("Cookie", []))})
+                return
+            if route.path == "/api/diagnostics":
+                # Read a fixed local diagnostic source independently of SQLite.
+                # Never accept a client-supplied filesystem path.
+                if route.query:
+                    self.send_json(400, {"error": "진단 조회에는 추가 옵션을 지정할 수 없습니다."})
+                    return
+                self.send_json(200, diagnostic_source.read_status())
+                return
             if route.path == "/api/config":
                 self.send_json(200, {
                     "mode": mode, "source_label": source.label, "table": source.table,
@@ -298,6 +419,8 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
                 "/": ("index.html", "text/html; charset=utf-8"),
                 "/index.html": ("index.html", "text/html; charset=utf-8"),
                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                "/diagnostics.js": ("diagnostics.js", "text/javascript; charset=utf-8"),
+                "/auth-session.js": ("auth-session.js", "text/javascript; charset=utf-8"),
                 "/replay-keys.js": ("replay-keys.js", "text/javascript; charset=utf-8"),
                 "/app.css": ("app.css", "text/css; charset=utf-8"),
                 "/skull-emblem.png": ("skull-emblem.png", "image/png"),
@@ -311,7 +434,8 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
                 return
             self.send_json(404, {"error": "페이지를 찾을 수 없습니다."})
 
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = ViewerHTTPServer((host, port), Handler)
+    server.scheme = "https" if secure else "http"
     # Wait for readers to close their SQLite handles before deleting a demo DB on Windows.
     server.daemon_threads = False
     return server
@@ -397,21 +521,21 @@ def main() -> None:
         if mode == "sqlite":
             print(f"DB: {source.database}", flush=True)
         if args.host == "0.0.0.0":
-            print(f"이 VM/컴퓨터 내부 브라우저: http://127.0.0.1:{args.port}", flush=True)
-            print(f"Windows/다른 컴퓨터 브라우저: http://<VM의 IPv4 주소>:{args.port}", flush=True)
+            print(f"이 VM/컴퓨터 내부 브라우저: https://127.0.0.1:{args.port}", flush=True)
+            print(f"Windows/다른 컴퓨터 브라우저: https://<VM의 IPv4 주소>:{args.port}", flush=True)
             print("VM에서 hostname -I (Linux) 또는 ipconfig (Windows)로 IPv4 주소를 확인하세요.", flush=True)
             print("Windows 브라우저의 localhost는 Windows 자신을 가리킵니다.", flush=True)
         elif IPv4Address(args.host).is_loopback:
-            print(f"이 VM/컴퓨터 내부 브라우저: http://{args.host}:{args.port}", flush=True)
+            print(f"이 VM/컴퓨터 내부 브라우저: https://{args.host}:{args.port}", flush=True)
             print("VM 밖에서 접속하려면 VM에서 --host 0.0.0.0 옵션으로 실행하세요.", flush=True)
         else:
-            print(f"이 VM/컴퓨터 내부 브라우저: http://{args.host}:{args.port}", flush=True)
-            print(f"Windows/다른 컴퓨터 브라우저: http://{args.host}:{args.port}", flush=True)
+            print(f"이 VM/컴퓨터 내부 브라우저: https://{args.host}:{args.port}", flush=True)
+            print(f"Windows/다른 컴퓨터 브라우저: https://{args.host}:{args.port}", flush=True)
         print("Stop: Ctrl+C", flush=True)
         server.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         pass
-    except (ViewerError, sqlite3.Error, OSError) as exc:
+    except (ViewerError, sqlite3.Error, OSError, AuthConfigurationError, TLSConfigurationError) as exc:
         parser.exit(1, f"실행 오류: {exc}\n")
     finally:
         stop.set()

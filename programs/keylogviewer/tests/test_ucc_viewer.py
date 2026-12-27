@@ -18,9 +18,10 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 from ucc_viewer.server import (
-    SQLiteContentSource, SQLiteSource, ViewerError, create_server,
+    SQLiteContentSource, SQLiteSource, ViewerError,
     feed_demo, ipv4_host, load_source, main, prepare_demo,
 )
+from http_fixture import local_test_server as create_server
 
 
 class DatabaseFixture(unittest.TestCase):
@@ -417,9 +418,9 @@ class BindAddressTests(DatabaseFixture):
 
     def test_cli_passes_bind_address_and_prints_usable_access_instructions(self):
         cases = (
-            ([], "127.0.0.1", "http://127.0.0.1:8765"),
-            (["--host", "0.0.0.0"], "0.0.0.0", "http://<VM의 IPv4 주소>:8765"),
-            (["--host", "192.168.56.101"], "192.168.56.101", "http://192.168.56.101:8765"),
+            ([], "127.0.0.1", "https://127.0.0.1:8765"),
+            (["--host", "0.0.0.0"], "0.0.0.0", "https://<VM의 IPv4 주소>:8765"),
+            (["--host", "192.168.56.101"], "192.168.56.101", "https://192.168.56.101:8765"),
         )
         for options, expected_host, expected_url in cases:
             argv = ["ucc_viewer", "--db", str(self.database), *options]
@@ -431,9 +432,9 @@ class BindAddressTests(DatabaseFixture):
                 self.assertEqual(factory.call_args.kwargs["mode"], "sqlite")
                 self.assertIn(expected_url, output.getvalue())
                 self.assertIn("Mode: read-only SQLite", output.getvalue())
-                self.assertNotIn("http://0.0.0.0", output.getvalue())
+                self.assertNotIn("https://0.0.0.0", output.getvalue())
                 if expected_host == "192.168.56.101":
-                    self.assertNotIn("http://127.0.0.1", output.getvalue())
+                    self.assertNotIn("https://127.0.0.1", output.getvalue())
                 factory.return_value.server_close.assert_called_once()
 
 

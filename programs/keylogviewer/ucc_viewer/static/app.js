@@ -1,6 +1,10 @@
 (() => {
   'use strict';
 
+  const auth = window.ViewerAuth;
+  const authExpired = () => Boolean(auth && auth.expired);
+  if (authExpired()) return;
+
   const $ = (id) => document.getElementById(id);
   const dom = Object.fromEntries([
     'play-button', 'play-button-label', 'play-symbol', 'restart-button', 'latest-button',
@@ -241,7 +245,7 @@
   function tickPlayback() {
     clearTimeout(state.playbackTimer);
     state.playbackTimer = null;
-    if (!state.playing || !state.ready) return;
+    if (authExpired() || !state.playing || !state.ready) return;
     if (!state.active) {
       if (state.queue.length === 0) { updateControls(); return; }
       startRecord(state.queue.shift());
@@ -277,25 +281,34 @@
 
   function schedulePoll(delay) {
     clearTimeout(state.pollTimer);
+    if (authExpired()) return;
     state.pollTimer = setTimeout(poll, delay);
   }
 
   async function getJSON(path, generation) {
+    if (authExpired()) throw new DOMException('Session expired', 'AbortError');
     if (state.request) {
       try { await state.request.promise; } catch (_) { /* A reset may abort the previous request. */ }
     }
-    if (generation !== state.generation) throw new DOMException('Superseded request', 'AbortError');
+    if (authExpired() || generation !== state.generation) throw new DOMException('Superseded request', 'AbortError');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
     const request = { controller, promise: null };
     request.promise = (async () => {
-      const response = await fetch(path, { signal: controller.signal, cache: 'no-store', headers: { Accept: 'application/json' } });
+      const response = await fetch(path, { signal: controller.signal, cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', headers: { Accept: 'application/json' } });
+      if (response.status === 401) {
+        if (auth) auth.expire();
+        throw new DOMException('Session expired', 'AbortError');
+      }
+      if (authExpired()) throw new DOMException('Session expired', 'AbortError');
       if (!response.ok) {
         let message = `응답 오류 (${response.status})`;
         try { const body = await response.json(); if (typeof body.error === 'string') message = body.error; } catch (_) { /* Keep the HTTP status when no JSON error is available. */ }
         throw new Error(message);
       }
-      return response.json();
+      const data = await response.json();
+      if (authExpired() || generation !== state.generation) throw new DOMException('Session expired', 'AbortError');
+      return data;
     })();
     state.request = request;
     try { return await request.promise; }
@@ -324,7 +337,7 @@
 
   async function poll() {
     state.pollTimer = null;
-    if (!state.ready) return;
+    if (authExpired() || !state.ready) return;
     const generation = state.generation;
     if (state.pollGeneration === generation) return;
     state.pollGeneration = generation;
@@ -461,6 +474,7 @@
   }
 
   async function initialize() {
+    if (authExpired()) return;
     const generation = state.generation;
     try {
       if (typeof ReplayKeys === 'undefined') throw new Error('키 재생 파일을 찾을 수 없습니다. 최신 ZIP 전체를 다시 풀어 주세요.');
@@ -549,6 +563,7 @@
     requestAnimationFrame(followOutput);
   });
   document.addEventListener('keydown', (event) => {
+    if (authExpired()) return;
     if (event.key === 'Escape' && state.filming) { event.preventDefault(); setFilmMode(false); return; }
     if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing) return;
     if (event.target.closest('input, select, textarea, button, a, [contenteditable="true"]')) return;
@@ -557,6 +572,24 @@
     else if (event.key.toLowerCase() === 'c') { event.preventDefault(); setFilmMode(!state.filming); }
   });
   window.addEventListener('beforeunload', () => { if (state.request) state.request.controller.abort(); });
+  if (auth) auth.onExpire(() => {
+    state.generation += 1;
+    state.ready = false;
+    state.playing = false;
+    clearTimeout(state.pollTimer);
+    clearTimeout(state.playbackTimer);
+    clearTimeout(state.toastTimer);
+    if (state.request) state.request.controller.abort();
+    state.fetchedText.clear();
+    state.views.clear();
+    state.engines.clear();
+    state.queue = [];
+    state.active = state.idleCursor = null;
+    dom['record-output'].replaceChildren();
+    dom['recent-list'].replaceChildren();
+    dom['active-record-id'].textContent = '';
+  });
   updateSpeed();
-  initialize();
+  if (auth) auth.ready.then((valid) => { if (valid && !authExpired()) initialize(); });
+  else initialize();
 })();

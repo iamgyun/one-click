@@ -1,0 +1,24 @@
+.login-page { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; background: radial-gradient(ellipse at top, #35111e, #090507 65%); color: #f0dfe4; font: 15px/1.6 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+.login-card { box-sizing: border-box; width: min(100%, 440px); padding: 34px; border: 1px solid #71303f; border-top: 3px solid #d54d69; background: #130b10; box-shadow: 0 24px 70px #0006; }
+.login-kicker { margin: 0 0 16px; color: #d98c9d; font: 11px/1.5 Consolas, monospace; letter-spacing: 2px; }
+.login-card h1 { margin: 0 0 13px; color: #ffe7ed; font-size: 25px; }
+.login-description { margin: 0 0 26px; color: #c0a9b1; font-size: 13px; }
+.login-card label { display: block; margin-bottom: 8px; font-size: 13px; }
+.login-card input { box-sizing: border-box; width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid #7b4656; border-radius: 3px; background: #090608; color: #fff; font: inherit; }
+.login-card button, .session-ended button { min-height: 42px; padding: 10px 16px; border: 1px solid #e16b84; border-radius: 3px; background: #892c43; color: #fff2f6; font: inherit; cursor: pointer; }
+.login-card button { width: 100%; margin-top: 16px; }
+.login-card button:hover, .session-ended button:hover { background: #a13954; }
+.login-card button:disabled { cursor: wait; opacity: .65; }
+.login-card input:focus-visible, .login-card button:focus-visible, .auth-logout:focus-visible, .session-ended button:focus-visible { outline: 2px solid #ffb9ca; outline-offset: 4px; }
+.login-message { min-height: 22px; margin: 13px 0 0; color: #ffb4c3; font-size: 12px; overflow-wrap: anywhere; }
+.login-note { margin: 22px 0 0; padding-top: 16px; border-top: 1px solid #48232f; color: #aa909a; font-size: 12px; }
+.auth-controls { display: flex; flex-shrink: 0; align-items: center; gap: 9px; margin-left: auto; }
+.auth-remaining { max-width: 145px; color: #c9a8b2; font: 10px/1.5 "Malgun Gothic", sans-serif; }
+.auth-logout { min-height: 36px; padding: 7px 11px; white-space: nowrap; border: 1px solid #a04e63; background: #251019; color: #f3c6d2; font: 11px "Malgun Gothic", sans-serif; cursor: pointer; }
+.auth-logout:hover { border-color: #ed8aa3; background: #411a2b; }
+.topbar:has(.auth-controls) { flex-wrap: wrap; }
+body.film-mode .auth-controls { display: flex; }
+.session-ended { box-sizing: border-box; max-width: 520px; margin: 15vh auto; padding: 30px; border: 1px solid #71303f; background: #130b10; color: #f0dfe4; font: 15px/1.7 "Malgun Gothic", sans-serif; }
+.session-ended h1 { color: #ffe7ed; font: 600 22px/1.4 "Malgun Gothic", sans-serif; }
+.session-ended p { margin: 18px 0; }
+@media (max-width: 650px) { .login-card { padding: 26px 22px; }.auth-controls { width: 100%; justify-content: flex-end; }.auth-remaining { max-width: none; }.session-ended { margin: 12vh 15px; padding: 24px; } }

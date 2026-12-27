@@ -57,7 +57,7 @@ def validate_inputs(database: str | Path, host: str, port: str | int,
 
 def browser_url(host: str, port: int) -> str:
     address = "127.0.0.1" if IPv4Address(host).is_unspecified else host
-    return f"http://{address}:{port}/"
+    return f"https://{address}:{port}/"
 
 
 def describe_error(exc: Exception, config: LaunchConfig) -> str:

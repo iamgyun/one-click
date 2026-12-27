@@ -462,3 +462,24 @@ body.film-mode .input-language-badge { font-size: 11px; padding: 6px 9px; }
   body.film-mode .skull-brand { flex-basis: 38px; width: 38px; height: 44px; }body.film-mode .skull-brand img { width: 49px; height: 49px; }body.film-mode h1 { font-size: 18px; }body.film-mode h1 span { display: block; font-size: .75em; }body.film-mode .input-language-badge { font-size: 8px; padding: 5px 6px; }body.film-mode .skull-watermark { width: 68%; opacity: .15; }.language-hint { font-size: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .scan-beam { display: none; } }
+
+/* Persistent diagnostics are independent from database playback and film controls. */
+.diagnostics-banner { display: flex; align-items: flex-start; gap: 10px; flex-shrink: 0; margin-bottom: 12px; padding: 10px 13px; border: 1px solid #66513a; border-left: 3px solid #d6a56a; background: #1a130e; color: #e4c7a5; font: 11px/1.55 var(--sans); }
+.diagnostics-symbol { flex: 0 0 auto; width: 16px; padding-top: 1px; text-align: center; font: 600 15px/1.4 var(--mono); }
+.diagnostics-content { flex: 1; min-width: 0; }
+.diagnostics-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px 15px; }
+.diagnostics-heading strong { font-size: 11px; font-weight: 600; }
+#diagnostics-time { color: #bda98f; font: 10px/1.5 var(--mono), var(--sans); }
+.diagnostics-content p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.diagnostics-previous { padding-top: 5px; border-top: 1px solid #695144; color: #f0b4ac; }
+.diagnostics-banner[data-state="error"] { border-color: #a64756; border-left-color: #f17688; background: #260e15; color: #ffb9c3; }
+.diagnostics-banner[data-state="warning"] { border-color: #89613b; border-left-color: #efb46b; background: #24180d; color: #f3c995; }
+.diagnostics-banner[data-state="no_errors"] { border-color: #454951; border-left-color: #9098a7; background: #111319; color: #c8ced8; }
+.diagnostics-banner[data-state="no_errors"] .diagnostics-symbol { color: #9ca5b5; }
+body.film-mode .diagnostics-banner { display: flex; }
+@media (max-width: 600px) {
+  .diagnostics-banner { gap: 7px; padding: 8px 9px; margin-bottom: 10px; font-size: 10px; }
+  .diagnostics-heading { flex-direction: column; gap: 2px; }
+  .diagnostics-heading strong { font-size: 10px; }
+  #diagnostics-time { font-size: 9px; }
+}
