@@ -41,13 +41,29 @@ function Assert-Rejected {
     if (-not $rejected) { throw "Unsafe fixture passed: $Case" }
 }
 
+function Assert-Passed {
+    param(
+        [string]$Case,
+        [string]$HostOnlyVnet = 'VMnet1',
+        [int]$VncPort = 5903
+    )
+    $output = @(& $checker -VmxPath $vmxPath -HostOnlyVnet $HostOnlyVnet -VncPort $VncPort)
+    if ($output.Count -ne 2 -or $output[0] -notmatch '^PASS:') {
+        throw "Safe fixture did not pass: $Case"
+    }
+}
+
 [void][IO.Directory]::CreateDirectory($fixtureDirectory)
 try {
     Write-Fixture -VmxLines $safeVmx
-    $output = @(& $checker -VmxPath $vmxPath)
-    if ($output.Count -ne 2 -or $output[0] -notmatch '^PASS:') {
-        throw 'Safe fixture did not pass.'
-    }
+    Assert-Passed -Case 'baseline'
+
+    Write-Fixture -VmxLines (@($safeVmx[0..2]) + @('') + @($safeVmx[3..($safeVmx.Count - 1)]))
+    Assert-Passed -Case 'blank VMX line between settings'
+
+    $customVmx = @($safeVmx -replace 'VMnet1', 'VMnet42' -replace '"5903"', '"5942"')
+    Write-Fixture -VmxLines $customVmx
+    Assert-Passed -Case 'custom VMnet and VNC port' -HostOnlyVnet 'VMnet42' -VncPort 5942
 
     Write-Fixture -VmxLines @($safeVmx | Where-Object {
         $_ -notmatch '^isolation\.tools\.copy\.disable'
@@ -70,6 +86,13 @@ try {
 
     Write-Fixture -VmxLines $safeVmx -VmsdLines @('snapshot0.displayName = "clean-tools"')
     Assert-Rejected -Case 'missing clean snapshot' -ExpectedMessage 'Exactly one clean snapshot must appear in local snapshot metadata.'
+
+    Write-Fixture -VmxLines $safeVmx -VmsdLines ($safeVmsd + 'snapshot2.displayName = "clean"')
+    Assert-Rejected -Case 'duplicate clean snapshot' -ExpectedMessage 'Exactly one clean snapshot must appear in local snapshot metadata.'
+
+    Write-Fixture -VmxLines $safeVmx
+    Remove-Item -LiteralPath $vmsdPath
+    Assert-Rejected -Case 'missing snapshot metadata file' -ExpectedMessage 'Snapshot metadata (.vmsd) is missing. Check Snapshot Manager.'
 
     Write-Output 'Clean VM baseline fixtures: OK'
 } finally {

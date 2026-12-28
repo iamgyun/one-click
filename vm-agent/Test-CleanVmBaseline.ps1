@@ -28,7 +28,7 @@ $vmsdLines = @(Get-Content -LiteralPath $vmsdPath)
 
 function Assert-VmxSetting {
     param(
-        [Parameter(Mandatory = $true)][string[]]$Lines,
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string[]]$Lines,
         [Parameter(Mandatory = $true)][string]$Name,
         [Parameter(Mandatory = $true)][string]$Expected
     )
