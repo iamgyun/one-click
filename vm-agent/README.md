@@ -2,6 +2,8 @@
 
 주 담당: @harold820. 백엔드 계약은 @taehyeon-git과 맞추고 VM 준비는 @iamgyun과 협업합니다. 에이전트는 체험 VM 내부가 아니라 **VMware를 실행하는 호스트 PC**에서 실행합니다. 현재 실행 코드는 없습니다. [담당 이슈](../docs/team-plan.md)를 기준으로 진행합니다.
 
+체험 VM과 `clean` 스냅샷의 준비·검증 절차는 [이슈 #3 기준 상태 문서](../docs/vm-clean-baseline.md)를 따릅니다. [읽기 전용 점검 도우미](Test-CleanVmBaseline.ps1)는 VM 설정과 스냅샷 메타데이터를 확인하며, 실제 복원 검증은 Workstation에서 수행합니다.
+
 ## 구현 범위
 
 - 서버 전용 인증 토큰 검증.
