@@ -2,7 +2,9 @@
 # Run after the clean snapshot, guest demo, VNC 5903, and secret sync are ready.
 param(
     [Parameter(Mandatory = $true)]
-    [string]$GuestIp
+    [string]$GuestIp,
+    [ValidateSet('clean', 'clean-tools')]
+    [string]$SnapshotName = 'clean'
 )
 
 Set-StrictMode -Version Latest
@@ -96,7 +98,7 @@ try {
     $token = $null
     [Environment]::SetEnvironmentVariable('VMRUN_PATH', $vmrunPath, 'Process')
     [Environment]::SetEnvironmentVariable('VMX_PATH', $vmxPath, 'Process')
-    [Environment]::SetEnvironmentVariable('VM_SNAPSHOT_NAME', 'clean', 'Process')
+    [Environment]::SetEnvironmentVariable('VM_SNAPSHOT_NAME', $SnapshotName, 'Process')
     [Environment]::SetEnvironmentVariable('VM_READY_URL', "http://${guestAddress}:8765/health", 'Process')
     [Environment]::SetEnvironmentVariable('HOST_AGENT_BIND', '127.0.0.1', 'Process')
     [Environment]::SetEnvironmentVariable('HOST_AGENT_PORT', '9000', 'Process')
@@ -118,7 +120,7 @@ try {
         $passwordBstr = [IntPtr]::Zero
     }
 
-    Write-Output 'Checking COSMOHACK VM access and clean snapshot before opening port 9000.'
+    Write-Output "Checking COSMOHACK VM access and $SnapshotName snapshot before opening port 9000."
     & py -3 $agentPath
     if ($LASTEXITCODE -ne 0) { throw "Host agent exited with code $LASTEXITCODE." }
 } finally {

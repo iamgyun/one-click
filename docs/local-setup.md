@@ -88,10 +88,12 @@ VM 설정 화면과 로컬 계정/암호 입력은 사용자가 직접 처리한
    .\vm-agent\Run-CosmoHostAgent.ps1 -GuestIp $guestIp
    ```
 
-   도우미는 고정 COSMOHACK VMX, `VM_SNAPSHOT_NAME=clean`, `VM_READY_URL=http://<게스트-IP>:8765/health`, `HOST_AGENT_BIND=127.0.0.1`, `HOST_AGENT_PORT=9000`, `VNC_HOST=127.0.0.1`, `VNC_PORT=5903`을 설정한다. 호스트 토큰은 로컬 DPAPI 파일에서 읽고, vTPM 암호는 **호스트 화면의 비표시 입력창**으로만 받는다. 암호를 인수나 채팅에 전달하지 않는다. VMware `vmrun -vp`가 동작하는 짧은 동안 암호가 호스트의 프로세스 인수에 나타날 수 있으므로 호스트 계정 접근을 제한한다.
+   VMware Tools 설치 후 별도 `clean-tools` 스냅샷을 만든 환경에서는 `-SnapshotName clean-tools`를 추가한다. 기본값은 기존 `clean`이다.
+
+   도우미는 고정 COSMOHACK VMX, 선택한 `VM_SNAPSHOT_NAME`, `VM_READY_URL=http://<게스트-IP>:8765/health`, `HOST_AGENT_BIND=127.0.0.1`, `HOST_AGENT_PORT=9000`, `VNC_HOST=127.0.0.1`, `VNC_PORT=5903`을 설정한다. 호스트 토큰은 로컬 DPAPI 파일에서 읽고, vTPM 암호는 **호스트 화면의 비표시 입력창**으로만 받는다. 암호를 인수나 채팅에 전달하지 않는다. VMware `vmrun -vp`가 동작하는 짧은 동안 암호가 호스트의 프로세스 인수에 나타날 수 있으므로 호스트 계정 접근을 제한한다.
 3. 인증된 `GET http://127.0.0.1:9000/internal/health`가 `vm_running`, `vnc_ready`, `app_ready`, `vm_ready`를 예상대로 구분하는지 확인한다. 인증 토큰 없이 요청하면 거부되어야 한다. 현재 실제 에이전트가 네 준비 항목을 모두 참으로 반환하는 것을 확인했다.
 
-호스트 에이전트와 게스트 화면이 준비되면 WSL API를 재시작한다. API는 시작 시 `clean` 복원을 요청한 뒤 성공했을 때만 VM을 `READY`로 전환한다. 준비 전 API를 켜 두어 `ERROR`가 된 상태는 서비스 재시작으로 초기 검사를 다시 진행한다.
+호스트 에이전트와 게스트 화면이 준비되면 WSL API를 재시작한다. API는 시작 시 에이전트에 설정한 스냅샷 복원을 요청한 뒤 성공했을 때만 VM을 `READY`로 전환한다. 준비 전 API를 켜 두어 `ERROR`가 된 상태는 서비스 재시작으로 초기 검사를 다시 진행한다.
 
 에이전트가 관리할 VM은 고정된 한 대다. `clean` 복원은 기존 체험 상태를 지우므로, 스냅샷을 확인하고 테스트 체험이 끝난 뒤에만 검증한다.
 
