@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, WebSocket
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from app.errors import ApiError
 from app.models import BrowserSession, Experience, VmSlot
@@ -22,6 +22,8 @@ TCP_CLOSE_TIMEOUT = 2
 TCP_ABORT_TIMEOUT = 0.5
 WEBSOCKET_CLOSE_TIMEOUT = 1.5
 TASK_CANCEL_TIMEOUT = 0.5
+DESKTOP_REPLACED_CODE = 4001
+DESKTOP_REPLACED_REASON = "DESKTOP_REPLACED"
 
 
 @dataclass(eq=False)
@@ -34,6 +36,7 @@ class DesktopConnection:
     tcp_closed: bool = False
     websocket_closed: bool = False
     disconnected_at: int | None = None
+    replaced: bool = False
 
     def mark_disconnected(self) -> None:
         if self.disconnected_at is None:
@@ -52,7 +55,15 @@ class DesktopRegistry:
         self.presence_lock = asyncio.Lock()
         self.pending_disconnects: dict[str, int] = {}
 
-    async def _stop(self, connection: DesktopConnection) -> bool:
+    async def _stop(self, connection: DesktopConnection, *, replacement: bool = False) -> bool:
+        if (
+            replacement
+            and not connection.stop.is_set()
+            and not connection.done.is_set()
+            and not connection.websocket_closed
+            and connection.disconnected_at is None
+        ):
+            connection.replaced = True
         connection.stop.set()
         try:
             await asyncio.wait_for(connection.done.wait(), timeout=5)
@@ -69,7 +80,9 @@ class DesktopRegistry:
         async with self.lock:
             if self.blocked:
                 return None
-            if self.connection and not await self._stop(self.connection):
+            if self.connection and not await self._stop(
+                self.connection, replacement=self.connection.lease_id == lease_id
+            ):
                 self.blocked = True
                 return None
             connection = DesktopConnection(websocket, lease_id, asyncio.current_task())
@@ -201,25 +214,34 @@ async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -
         await websocket.accept(subprotocol="binary" if "binary" in protocols else None)
 
         async def to_vnc():
-            while True:
-                message = await websocket.receive()
-                if message["type"] == "websocket.disconnect":
-                    connection.websocket_closed = True
-                    return
-                payload = message.get("bytes")
-                if payload is None or len(payload) > 1024 * 1024:
-                    return
-                writer.write(payload)
-                await asyncio.wait_for(writer.drain(), timeout=5)
+            try:
+                while True:
+                    message = await websocket.receive()
+                    if message["type"] == "websocket.disconnect":
+                        connection.websocket_closed = True
+                        return
+                    payload = message.get("bytes")
+                    if payload is None or len(payload) > 1024 * 1024:
+                        return
+                    writer.write(payload)
+                    await asyncio.wait_for(writer.drain(), timeout=5)
+            finally:
+                connection.mark_disconnected()
 
         async def to_browser():
-            while data := await reader.read(65536):
-                await asyncio.wait_for(websocket.send_bytes(data), timeout=5)
+            try:
+                while data := await reader.read(65536):
+                    await asyncio.wait_for(websocket.send_bytes(data), timeout=5)
+            finally:
+                connection.mark_disconnected()
 
         async def authorization():
-            while True:
-                await asyncio.sleep(settings.lifecycle_poll_seconds)
-                await asyncio.to_thread(check_socket, websocket, connection.lease_id)
+            try:
+                while True:
+                    await asyncio.sleep(settings.lifecycle_poll_seconds)
+                    await asyncio.to_thread(check_socket, websocket, connection.lease_id)
+            finally:
+                connection.mark_disconnected()
 
         tasks = [
             asyncio.create_task(job())
@@ -277,6 +299,8 @@ async def completed(task: asyncio.Task, timeout: float) -> bool:
 
 
 async def close_transport(websocket, connection, writer, tasks) -> None:
+    # Preserve the cause even if another request arrives during bounded cleanup.
+    replaced = connection.replaced
     for task in tasks:
         task.cancel()
         task.add_done_callback(consume_result)
@@ -308,7 +332,22 @@ async def close_transport(websocket, connection, writer, tasks) -> None:
                 closing.cancel()
                 closing.add_done_callback(consume_result)
     if not connection.websocket_closed:
-        closing = asyncio.create_task(websocket.close(code=1000))
+
+        async def close_websocket():
+            if (
+                replaced
+                and getattr(websocket, "application_state", None) == WebSocketState.CONNECTING
+            ):
+                # This connection already passed Origin/cookie/lease auth and attach.
+                # Upgrade only to deliver the takeover cause; never relay VNC data.
+                protocols = websocket.scope.get("subprotocols", [])
+                await websocket.accept(subprotocol="binary" if "binary" in protocols else None)
+            await websocket.close(
+                code=DESKTOP_REPLACED_CODE if replaced else 1000,
+                reason=DESKTOP_REPLACED_REASON if replaced else "",
+            )
+
+        closing = asyncio.create_task(close_websocket())
         connection.websocket_closed = await completed(closing, WEBSOCKET_CLOSE_TIMEOUT)
         if not closing.done():
             closing.cancel()

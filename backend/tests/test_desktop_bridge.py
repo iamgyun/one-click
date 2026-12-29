@@ -135,8 +135,10 @@ def test_binary_bridge_and_end_drain_before_host_reset(lifecycle_settings):
                 assert not upstream.closed.is_set()
                 response = end(client, headers, active["lease_id"])
                 assert response.status_code == 202, response.text
-                with pytest.raises(WebSocketDisconnect):
+                with pytest.raises(WebSocketDisconnect) as disconnected:
                     websocket.receive_bytes()
+                assert disconnected.value.code == 1000
+                assert disconnected.value.reason == ""
                 wait_for(lambda: vm_state(client) == "READY")
                 assert upstream.closed.wait(timeout=1)
                 assert len(checks) >= 2 and all(checks)
@@ -154,14 +156,32 @@ def test_reconnect_replaces_prior_screen_without_extending_lease(lifecycle_setti
                 assert previous.receive_bytes() == BANNER
                 with connect(client, headers, active["lease_id"]) as replacement:
                     assert replacement.receive_bytes() == BANNER
-                    with pytest.raises(WebSocketDisconnect):
+                    with pytest.raises(WebSocketDisconnect) as replaced:
                         previous.receive_bytes()
+                    assert replaced.value.code == 4001
+                    assert replaced.value.reason == "DESKTOP_REPLACED"
                     replacement.send_bytes(b"resumed")
                     assert replacement.receive_bytes() == b"resumed"
                     current = client.get("/api/session/current", headers=headers).json()["session"]
                     assert current["expires_at"] == active["expires_at"]
                     with Session(app.state.engine) as db:
                         assert db.get(Experience, active["session_id"]).disconnect_deadline is None
+
+                    # A deliberate connection from the old tab may take control back.
+                    with connect(client, headers, active["lease_id"]) as manual_return:
+                        assert manual_return.receive_bytes() == BANNER
+                        with pytest.raises(WebSocketDisconnect) as replaced_again:
+                            replacement.receive_bytes()
+                        assert replaced_again.value.code == 4001
+                        assert replaced_again.value.reason == "DESKTOP_REPLACED"
+                        manual_return.send_bytes(b"manual-return")
+                        assert manual_return.receive_bytes() == b"manual-return"
+                        current = client.get("/api/session/current", headers=headers).json()[
+                            "session"
+                        ]
+                        assert current["lease_id"] == active["lease_id"]
+                        assert current["expires_at"] == active["expires_at"]
+                        assert vm_state(client) == "ACTIVE"
 
 
 def test_websocket_expiry_closes_existing_socket(lifecycle_settings):
@@ -176,8 +196,10 @@ def test_websocket_expiry_closes_existing_socket(lifecycle_settings):
                 assert websocket.receive_bytes() == BANNER
                 with write_session(app.state.engine) as db:
                     db.get(Experience, active["session_id"]).expires_at = int(time()) - 1
-                with pytest.raises(WebSocketDisconnect):
+                with pytest.raises(WebSocketDisconnect) as disconnected:
                     websocket.receive_bytes()
+                assert disconnected.value.code == 1000
+                assert disconnected.value.reason == ""
             wait_for(lambda: vm_state(client) == "READY")
             assert upstream.closed.wait(timeout=1)
 
@@ -197,8 +219,10 @@ def test_transport_end_closes_both_sides_and_starts_reconnect_grace(lifecycle_se
                     upstream.disconnect_clients()
                 else:
                     websocket.send_text("not-a-binary-vnc-frame")
-                with pytest.raises(WebSocketDisconnect):
+                with pytest.raises(WebSocketDisconnect) as disconnected:
                     websocket.receive_bytes()
+                assert disconnected.value.code == 1000
+                assert disconnected.value.reason == ""
             assert upstream.closed.wait(timeout=1)
 
             def deadline():
@@ -209,6 +233,14 @@ def test_transport_end_closes_both_sides_and_starts_reconnect_grace(lifecycle_se
             value = wait_for(deadline)
             assert int(time()) < value <= int(time()) + settings.reconnect_grace_seconds
             assert vm_state(client) == "ACTIVE"
+            if cause == "upstream_eof":
+                # A transient transport loss is reconnectable with the same lease.
+                with connect(client, headers, active["lease_id"]) as resumed:
+                    assert resumed.receive_bytes() == BANNER
+                    resumed.send_bytes(b"network-recovery")
+                    assert resumed.receive_bytes() == b"network-recovery"
+                    current = client.get("/api/session/current", headers=headers).json()["session"]
+                    assert current["expires_at"] == active["expires_at"]
             # Expiring the grace period must reset; the web UI need not be open.
             with write_session(app.state.engine) as db:
                 db.get(Experience, active["session_id"]).disconnect_deadline = int(time()) - 1

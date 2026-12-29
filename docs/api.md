@@ -134,6 +134,8 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 
 FastAPI가 현재 쿠키·Origin·사용권 소유·상태·만료를 검증하고 고정 `VNC_HOST:VNC_PORT`에 TCP로 연결합니다. 바이너리 RFB만 중계하며 대상 주소·명령을 브라우저가 지정할 수 없습니다. 같은 사용권의 새 연결은 이전 제어 연결을 종료하고 대체합니다.
 
+같은 사용권의 새 연결이 기존 연결을 대체하면 기존 탭에 WebSocket 종료 코드 `4001`, 사유 `DESKTOP_REPLACED`를 전달합니다. 해당 탭은 자동 재접속을 멈추고 사용자의 명시적인 재연결을 기다립니다. 일반 VNC 연결 종료·종료 요청·만료 정리는 기존 `1000`이며, `1000` 자체를 탭 교체로 판단하지 않습니다. 연결 교체는 체험을 종료하거나 `expires_at`을 연장하지 않습니다. noVNC 1.7.0의 native WebSocket 연동 방법과 프론트 확인 기준은 [탭 교체 처리 안내](desktop-handoff.md)를 따릅니다.
+
 서버 종료·만료·초기화 시 현재 WebSocket과 VNC TCP 작업을 정리합니다. 화면을 떠나는 것은 VM 전원을 수동으로 끄는 것과 다릅니다. 기본 Pages/Funnel 경로는 이 FastAPI endpoint로 직접 중계해야 하며, 독립 websockify 우회는 현재 연결 레지스트리의 종료 보장을 받지 못합니다.
 
 Pages의 `ORIGIN_SHARED_SECRET`을 백엔드에도 설정하면 HTTP/WS의 `X-Edge-Secret`을 검사합니다. Pages가 외부 헤더를 서버 Secret으로 덮어쓰도록 유지합니다. 백엔드에는 Secret·VNC·에이전트의 사설 접근 제한을 적용합니다.
