@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attachDesktop } from '../src/experience/desktopClient.js';
+import { attachDesktop, fitDesktop } from '../src/experience/desktopClient.js';
 import { desktopUrl, fetchResult, fetchSession, request } from '../src/experience/sessionApi.js';
 import { canStart, experiencePhase, remainingSeconds } from '../src/experience/sessionState.js';
 import {
@@ -89,6 +89,35 @@ test('Korean and English provide state labels, next steps and touch instructions
     assert.match(copy.practiceOnly, /\S/);
     assert.match(copy.reconnectHere, /\S/);
   }
+});
+
+test('the active screen follows the VM resolution and restores placeholder sizing on cleanup', t => {
+  const canvas = { width: 1024, height: 768 };
+  const screen = { querySelector: () => canvas, style: {} };
+  let resize;
+  const disconnect = t.mock.fn();
+  const original = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(target, options) {
+      assert.equal(target, canvas);
+      assert.deepEqual(options.attributeFilter, ['width', 'height']);
+    }
+    disconnect = disconnect;
+  };
+  t.after(() => { globalThis.MutationObserver = original; });
+
+  const stop = fitDesktop(screen);
+  assert.deepEqual(screen.style, { aspectRatio: '1024 / 768', minHeight: '0' });
+  canvas.height = 0;
+  resize();
+  assert.equal(screen.style.aspectRatio, '1024 / 768');
+  Object.assign(canvas, { width: 1280, height: 720 });
+  resize();
+  assert.equal(screen.style.aspectRatio, '1280 / 720');
+  stop();
+  assert.equal(disconnect.mock.callCount(), 1);
+  assert.deepEqual(screen.style, { aspectRatio: '', minHeight: '' });
 });
 
 function mockDesktop(t) {

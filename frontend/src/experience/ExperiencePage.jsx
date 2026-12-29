@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Icon from '../shared/Icon.jsx';
 import InputRecordingConsent from '../shared/InputRecordingConsent.jsx';
 import Desktop from './Desktop.jsx';
+import { fitDesktop } from './desktopClient.js';
 import StateArt from './StateArt.jsx';
 import useSession from './useSession.js';
 import './styles.css';
@@ -19,6 +20,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
   } = useSession({ requiresRecordingConsent });
   const [consentOpen, setConsentOpen] = useState(false);
   const [connection, setConnection] = useState('connecting');
+  const screenRef = useRef(null);
   const active = phase === 'active';
   const showDesktop = desktopAllowed;
   const canOpenConsent = needsConsent || canBegin;
@@ -31,6 +33,10 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
   else if (needsConnection) screenPhase = desktopReplaced ? 'replaced' : 'connectionReady';
   else if (showDesktop && connection !== 'connected') screenPhase = connection;
   const title = needsConsent ? consentCopy.required : copy[screenPhase];
+
+  useLayoutEffect(() => {
+    if (screenPhase === 'active') return fitDesktop(screenRef.current);
+  }, [screenPhase, leaseId]);
 
   useEffect(() => {
     if (!showDesktop) setConnection('connecting');
@@ -69,7 +75,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
             </strong>
           )}
         </div>
-        <div className="experience__screen">
+        <div className="experience__screen" ref={screenRef}>
           {showDesktop && (
             <Desktop
               key={leaseId}
