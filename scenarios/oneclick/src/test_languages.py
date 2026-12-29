@@ -56,6 +56,37 @@ CHECK=r"""() => {
 }"""
 
 
+def check_offline_search(page):
+    cues = {
+        'ko': ('인터넷이 연결되지 않으면 검색을 건너뛰고 ‘다음 단계’를 누르세요.', '다음 단계'),
+        'en': ('If there is no internet connection, skip the search and select Next.', 'Next'),
+    }
+    for lang, (message, next_label) in cues.items():
+        page.evaluate("""lang => {
+            if (english !== (lang === 'en')) toggleLanguage();
+            show('17');
+        }""", lang)
+        assert page.locator('html').get_attribute('lang') == lang
+        cue = page.locator('.dialogue').get_by_text(message, exact=True)
+        assert cue.count() == 1 and cue.is_visible(), (lang, 'missing offline guidance')
+        cue.scroll_into_view_if_needed()
+        assert cue.evaluate("""el => {
+            const rect = el.getBoundingClientRect();
+            return rect.top >= 0 && rect.bottom <= innerHeight &&
+                   rect.left >= 0 && rect.right <= innerWidth;
+        }"""), (lang, 'offline guidance outside viewport')
+        other = cues['en' if lang == 'ko' else 'ko'][0]
+        assert page.locator('.dialogue').get_by_text(other, exact=True).count() == 0
+        # No search page or network response is needed to continue the guide.
+        # CSS adds a decorative arrow to the accessible name, not inner_text.
+        next_button = page.locator('#actions').get_by_role(
+            'button', name=re.compile(r'^' + re.escape(next_label) + r'(?:\s*→)?$'))
+        assert next_button.inner_text() == next_label
+        next_button.click()
+        assert page.locator('article').get_attribute('data-id') == '18'
+    page.evaluate('poster()')
+
+
 def main():
     errors=[]
     with sync_playwright() as pw:
@@ -68,6 +99,7 @@ def main():
             p.goto(HTML.as_uri())
             p.evaluate("async()=>{await document.fonts.ready;await document.querySelector('img').decode()}")
             issues=p.evaluate(CHECK)
+            check_offline_search(p)
             if 360<=w<=470:
                 issues.extend(p.evaluate(LAYOUT, {"scenes":True})['issues'])
             print(w, 'English issues', issues[:6], flush=True)
@@ -104,7 +136,7 @@ def main():
             p.close()
         br.close()
     assert not errors,errors[:15]
-    print("PASS bilingual instructions, 34 scenes, feedback, history, scores, results and wheel")
+    print("PASS bilingual instructions, offline search guidance, 34 scenes, feedback, history, scores, results and wheel")
 
 
 if __name__=='__main__':

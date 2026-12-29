@@ -146,7 +146,7 @@ function panel(s){
  case 'clear':return box(t('복원본　 /　report.txt','Restored　 /　report.txt'),graph()+'<p>'+t('열기 완료　 ✓','File opened　 ✓')+'</p><small>'+t('04:17　측정값 없음','04:17　No reading')+'</small>');
  case 'final':return lists(t('23:57　 /　학회 접수 현황','23:57　 /　Submission status'),situation().open?t('원고 대조　미완료','Proof check　Pending'):t('원고 대조　완료','Proof check　Complete'),t('수신 확인　','Replies　')+situation().receipt,t('학교 계정　보호 조치 완료','University account secured'));
  case 'lock':return box(t('407호 PC　 /　파일 열기 실패','Room 407　 /　File error'),'<p><b class="big">14 / 14</b>'+t('문서 잠김','documents locked')+'</p>');
- case 'spin':return `<aside class="panel spinPanel">${notice(s)}<div class="odds"><div class="wheel" aria-hidden="true"><div class="disc"></div></div><div class="legend"><h3>${t('돌림판　 /　가상 결과','Wheel　 /　Fictional outcomes')}</h3><p class="win"><b>4%</b>${t('논문 잠금 해제','Paper unlocked')}</p><p class="bad"><b>96%</b>${t('돈만 잃음','Money lost')}</p></div></div></aside>`;
+ case 'spin':return `<aside class="panel spinPanel">${notice(s)}<div class="odds"><div class="wheel" aria-hidden="true"><div class="disc"></div></div><div class="legend"><h3>${t('돌림판　 /　가상 결과','Wheel　 /　Fictional outcomes')}</h3><p class="win"><b>4%</b>${t('논문 잠금 해제','Paper unlocked')}</p><p class="bad"><b>96%</b>${t('돈만 잃음','Money lost')}</p><p class="oddsExplanation">${t('조사의 나머지 96%는 부분 복구입니다. 이 게임에서는 ‘돈만 잃음’으로 연출합니다.','The other 96% in the survey recovered only part of their data. This game portrays them as “Money lost”.')}</p></div></div></aside>`;
  case 'receipt':return `<aside class="panel receipt ${id==='06'?'success':''}"><span class="big">${id==='06'?'4%':'96%'}</span><div><h3>${t('가상 결과','Simulation')}　/　−₩3,000,000</h3><strong>${id==='06'?t('해커가 논문의 잠금을 풀어 줬습니다.','The attacker unlocked your paper.'):t('돈만 잃고 논문은 여전히 잠겨 있습니다.','Your money is gone. The paper is still locked.')}</strong></div></aside>`;
  case 'case':return lists(t('보안팀　 /　기기 안내','Security　 /　Lab PCs'),t('407호　·　격리 중','Room 407　·　Isolated'),t('408호　·　점검한 예비 PC','Room 408　·　Checked spare PC'));
  }
@@ -211,7 +211,7 @@ function submitPuzzle(){
  if(!selected.length||scene.mode!=='multi')return;
  const guess=[...selected].sort((a,b)=>a-b);
  const index=String(guess)===String(scene.solution)?1:String(guess)===String(scene.fallback)?0:2;
- pick(index,guess.map(i=>scene.items[i]).join(' + '));
+ pick(index,guess.map(i=>scene.items[i]).join(' + '),guess);
 }
 function spin(){
  if(scene?.mode!=='spin'||spinning||pending)return;
@@ -225,20 +225,34 @@ function spin(){
  document.querySelectorAll('main button').forEach(b=>b.disabled=true);
  setTimeout(()=>{spinning=false;pick(0)},reduced?180:2750);
 }
-function pick(index,detail){
+function pick(index,detail,choices=null){
  if(pending||spinning)return;
  const s=scene,o=s.options[index];
- pending={id:s.id,index,label:detail||o.label,points:o.points,to:route(s,index)};
+ pending={id:s.id,index,label:detail||o.label,points:o.points,to:route(s,index),selected:choices?[...choices]:null};
  if(!o.feedback){advance();return}
  feedback();
  $('#actions').scrollIntoView({block:'nearest'});
  requestAnimationFrame(updateMore);
 }
+function feedbackText(){
+ const o=scene.options[pending.index];
+ if(scene.id!=='08'||!pending.selected||o.points)return tx(o.feedback);
+ const missing=scene.solution.filter(i=>!pending.selected.includes(i));
+ const notes=[];
+ if(missing.length){
+   const names=missing.map(i=>tr(scene.items[i])).join(', ');
+   notes.push(t(`${names} 연결이 아직 남아 있습니다. 빠뜨린 연결도 분리해야 합니다.`,
+     `Still connected: ${names}. Disconnect these remaining connections too.`));
+ }
+ if(pending.selected.includes(3))notes.push(t('모니터는 분리 대상으로 고를 필요가 없습니다. 모니터를 꺼도 네트워크와 저장장치 연결은 끊어지지 않습니다.',
+   'There is no need to select the monitor. Turning it off does not disconnect the network or storage.'));
+ return esc(notes.join(' '));
+}
 function feedback(){
  $('#meter').innerHTML=meter();
  const o=scene.options[pending.index];
  const score=o.points===null?t('그때의 대화','Conversation'):o.points?t('이번 선택　+10점','Your choice　+10 pts'):t('이번 선택　0점','Your choice　0 pts');
- $('#actions').innerHTML=`<div class="result"><b>${score}　 /　${labelText(pending.label)}</b>${tx(o.feedback)}</div>`+(scene.id==='25'?notice(scene):'')+action('다음 단계','advance()');
+ $('#actions').innerHTML=`<div class="result"><b>${score}　 /　${labelText(pending.label)}</b>${feedbackText()}</div>`+(scene.id==='25'?notice(scene):'')+action('다음 단계','advance()');
 }
 function advance(){
  if(!pending||spinning)return;

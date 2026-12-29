@@ -1,5 +1,5 @@
 """Exercise the offline Korean guide, including every ending and score replacement."""
-from itertools import product
+from itertools import permutations, product
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -60,6 +60,12 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
         if (n===3 || n===15) assert(text('.wry').includes(n===3?'ransomware':'keylogger'), 'Filename '+code);
         if (n===20) assert(['23:10','23:15'].every(t=>text('.arrivals').includes(t)), 'Sign-in times');
         if (n===19 || n===21) assert(text(n===19?'.draftLine':'.published'), 'Story-only sentence '+code);
+        if (n===5) {
+            const note=one('.legend .bad + .oddsExplanation');
+            assert(note && note.textContent.includes('96%'), 'Missing adjacent wheel explanation');
+            assert(isEnglish ? /survey.*only part.*game.*Money lost/.test(note.textContent)
+                             : /조사.*부분 복구.*게임.*돈만 잃음/.test(note.textContent), 'Survey versus fictional outcome');
+        }
         meter();
     };
     const spin = async value => {
@@ -122,6 +128,81 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
 """
 
 
+PUZZLE = r"""cases => {
+    const one = s => document.querySelector(s);
+    const all = s => [...document.querySelectorAll(s)];
+    const assert = (ok, note) => { if (!ok) throw Error(note); };
+    const click = (s, i=0) => {
+        const button=all(s)[i];
+        assert(button && !button.disabled, 'Unavailable '+s+' #'+i);
+        button.click();
+    };
+    const en = () => document.documentElement.lang==='en';
+    const setLanguage = language => { if(en()!==language) click('.language'); };
+    const meter = (score, count) => {
+        assert(one('#liveScore').textContent.replace(/\s/g,'')===score+'/100', 'Puzzle score');
+        assert(one('#quizCount').textContent.replace(/\s/g,'')===count+'/10', 'Puzzle count');
+    };
+    const empty = () => {
+        assert(one('article').dataset.id==='08', 'Back must return to scene 08');
+        assert(!all('#actions .picked').length && one('#actions .primary').disabled,
+               'Back must clear the previous selection');
+        meter(10,1);
+    };
+    const choose = choices => {
+        for(const [position, index] of choices.entries()) {
+            click('#actions .choice',index);
+            if(position===0) { click('.language'); click('.language'); }
+        }
+        assert(all('#actions .choice').every((button,index)=>
+            (button.getAttribute('aria-pressed')==='true')===choices.includes(index)),
+            'Language switch lost selected items');
+        meter(10,1);
+        click('#actions .primary');
+    };
+    const verdict = choices => {
+        const correct=choices.length===3 && [0,1,2].every(i=>choices.includes(i));
+        const feedback=one('.result').cloneNode(true);
+        feedback.querySelector('b').remove();
+        const body=feedback.textContent;
+        assert(body.trim() && !/undefined/.test(body), 'Missing selection feedback');
+        if(en()) assert(!/[가-힣]/.test(body), 'Untranslated selection feedback');
+        if(!correct) {
+            const missing=[0,1,2].filter(i=>!choices.includes(i));
+            const names=en()?['Ethernet','Wi-Fi','External drive for experiments']:
+                             ['유선망','와이파이','실험용 외장 저장장치'];
+            for(const [index,name] of names.entries())
+                assert(body.includes(name)===missing.includes(index), 'Wrong missing connection: '+name);
+            assert(body.includes(en()?'Still connected:':'연결이 아직 남아 있습니다.')===Boolean(missing.length),
+                   'Must not claim connections remain when all three were selected');
+            assert(body.includes(en()?'There is no need to select the monitor.':'모니터는 분리 대상으로 고를 필요가 없습니다.')===choices.includes(3),
+                   'Monitor explanation does not match selection');
+        }
+        meter(correct?20:10,2);
+    };
+    for(const {choices, english} of cases) {
+        empty();
+        setLanguage(english);
+        choose(choices);
+        verdict(choices);
+        click('.language'); verdict(choices);
+        click('.language'); verdict(choices);
+        // Back while feedback is pending must undo the score and permit a fresh answer.
+        click('footer .previous'); empty();
+        choose([...choices].reverse()); verdict(choices);
+        click('#actions .primary');
+        assert(one('article').dataset.id==='09', 'All puzzle answers must keep the same branch');
+        // Back from the following scene must remove the committed answer as well.
+        click('footer .previous'); empty();
+    }
+    setLanguage(false);
+    click('header nav button',all('header nav button').length-1);
+    click('#modal .primary');
+    assert(one('#poster'), 'Restore title screen for full routes');
+    return cases.length;
+}"""
+
+
 def main():
     errors, seen, endings = [], set(), set()
     with sync_playwright() as pw:
@@ -131,6 +212,14 @@ def main():
         for pattern in ('http://**/*', 'https://**/*'):
             page.route(pattern, lambda r: (errors.append(r.request.url), r.abort()))
         page.goto(HTML.as_uri())
+
+        # Every nonempty subset, every click order, and both starting languages.
+        # Reach the puzzle using real buttons, with exactly one prior 10-point answer.
+        assert page.evaluate(PLAY, route(stop=8)) == 8
+        puzzle_cases = [dict(choices=list(choices), english=english)
+                        for size in range(1,5) for choices in permutations(range(4),size)
+                        for english in (False,True)]
+        assert page.evaluate(PUZZLE, puzzle_cases) == 128
 
         def play(**kwargs):
             case = route(**kwargs)
@@ -150,7 +239,8 @@ def main():
         browser.close()
     assert seen == set(range(1,35)) and endings == set(range(29,34))
     assert not errors, errors
-    print('PASS 34 scenes, 5 endings, 10 live scores, 0/100 and 100/100, redraws and replay')
+    print('PASS 34 scenes, 5 endings, 10 live scores, 0/100 and 100/100, redraws and replay; '
+          '15 puzzle subsets in all click orders and both languages (128 cases), feedback, Back and scoring')
 
 
 if __name__ == '__main__':
