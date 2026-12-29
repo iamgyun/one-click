@@ -3,6 +3,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import useSession from '../src/experience/useSession.js';
+import { entryView, recordingConsentRequired, startView } from '../src/shared/recordingFeature.js';
 
 const start = Date.parse('2027-01-01T09:00:00Z');
 const ready = { state: 'READY', available: true };
@@ -22,7 +23,7 @@ function deferred() {
 }
 
 // Run the real hook and its effects without rendering a desktop or opening a network connection.
-async function mountSession(t, routes) {
+async function mountSession(t, routes, options = { requiresRecordingConsent: true }) {
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: start });
   const defaults = {
     '/api/browser-session': { csrf_token: 'test' },
@@ -42,7 +43,7 @@ async function mountSession(t, routes) {
   }));
   let current;
   function Probe() {
-    current = useSession();
+    current = useSession(options);
     return null;
   }
   t.after(async () => {
@@ -58,6 +59,41 @@ async function mountSession(t, routes) {
     end: () => act(async () => current.endSession()),
   };
 }
+
+test('input recording requires an explicit build flag', () => {
+  assert.equal(recordingConsentRequired(undefined), false);
+  assert.equal(recordingConsentRequired('false'), false);
+  assert.equal(recordingConsentRequired('1'), false);
+  assert.equal(recordingConsentRequired('true'), true);
+  assert.equal(startView(false), 'experience');
+  assert.equal(entryView('#experience', false, false), 'experience');
+  assert.equal(startView(true), 'consent');
+  assert.equal(entryView('#experience', false, true), 'consent');
+  assert.equal(entryView('#experience', true, true), 'experience');
+  assert.equal(entryView('', true, true), 'home');
+});
+
+test('report demo starts and reconnects without keylogger consent', async t => {
+  let starts = 0;
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': () => {
+      starts++;
+      routes['/api/availability'] = active;
+      routes['/api/session/current'] = currentSession(120);
+      return currentSession(120);
+    },
+  };
+  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
+  assert.equal(app.state.canBegin, true);
+  await app.confirm();
+  assert.equal(starts, 1);
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.needsConsent, false);
+  await app.tick(4000);
+  assert.equal(app.state.needsConsent, false);
+});
 
 for (const seconds of [20, 5]) {
   test(`slow availability cannot rewind a timer with ${seconds} seconds left`, async t => {

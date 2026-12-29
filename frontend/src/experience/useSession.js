@@ -40,7 +40,7 @@ function useSessionResult(scope) {
   return response?.scope === scope ? response : {};
 }
 
-export default function useSession() {
+export default function useSession({ requiresRecordingConsent = false } = {}) {
   const [csrfToken, setCsrfToken] = useState('');
   const [now, setNow] = useState(Date.now);
   const [snapshot, setSnapshot] = useState({});
@@ -50,7 +50,7 @@ export default function useSession() {
   const [failure, setFailure] = useState(null);
   const [endedLeaseId, setEndedLeaseId] = useState(null);
   const [retryIndex, setRetryIndex] = useState(0);
-  const [consentedLeaseId, setConsentedLeaseId] = useState(readVmConsent);
+  const [consentedLeaseId, setConsentedLeaseId] = useState(() => requiresRecordingConsent ? readVmConsent() : null);
   const [lastSessionStatus, setLastSessionStatus] = useState(readRestoringStatus);
   const [hadSession, setHadSession] = useState(lastSessionStatus === 'RESETTING');
   const startKey = useRef(null);
@@ -58,7 +58,9 @@ export default function useSession() {
   const refreshEpoch = useRef(0);
   const refreshing = useRef(false);
 
-  useEffect(() => saveVmConsent(consentedLeaseId), [consentedLeaseId]);
+  useEffect(() => {
+    if (requiresRecordingConsent) saveVmConsent(consentedLeaseId);
+  }, [consentedLeaseId, requiresRecordingConsent]);
 
   // Ignore pre-mutation responses and don't overlap slow polls.
   const refresh = useCallback(async () => {
@@ -151,7 +153,7 @@ export default function useSession() {
   const phase = serviceStatus ?? operation ?? experiencePhase({
     availability, session, result, resultFailed, remaining, endedLeaseId, lastSessionStatus,
   });
-  const needsConsent = (phase === 'active' || phase === 'preparing') &&
+  const needsConsent = requiresRecordingConsent && (phase === 'active' || phase === 'preparing') &&
     session.lease_id !== consentedLeaseId;
   const canBegin = canStart(phase, availability);
 
