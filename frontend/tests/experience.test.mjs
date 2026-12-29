@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { attachDesktop, fitDesktop } from '../src/experience/desktopClient.js';
 import { desktopUrl, fetchResult, fetchSession, request } from '../src/experience/sessionApi.js';
 import { canStart, experiencePhase, remainingSeconds } from '../src/experience/sessionState.js';
 import {
@@ -80,13 +81,112 @@ test('Korean and English provide state labels, next steps and touch instructions
     const copy = translations[lang].experience;
     for (const phase of ['serviceChecking', 'serviceUnavailable', 'waiting', 'available', 'busy', 'starting',
       'preparing', 'connecting', 'reconnecting', 'active', 'ending', 'expired', 'resetting',
-      'vmError', 'resultSaved', 'resultInterrupted', 'resultResetFailed']) {
+      'vmError', 'resultSaved', 'resultInterrupted', 'resultResetFailed', 'replaced', 'preparationFailed']) {
       assert.match(copy[phase], /\S/, `${lang}.${phase}`);
       assert.match(copy.help[phase], /\S/, `${lang}.help.${phase}`);
     }
     assert.match(copy.touch, touch);
     assert.match(copy.practiceOnly, /\S/);
+    assert.match(copy.reconnectHere, /\S/);
   }
+});
+
+test('the active screen follows the VM resolution and restores placeholder sizing on cleanup', t => {
+  const canvas = { width: 1024, height: 768 };
+  const screen = { querySelector: () => canvas, style: {} };
+  let resize;
+  const disconnect = t.mock.fn();
+  const original = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(target, options) {
+      assert.equal(target, canvas);
+      assert.deepEqual(options.attributeFilter, ['width', 'height']);
+    }
+    disconnect = disconnect;
+  };
+  t.after(() => { globalThis.MutationObserver = original; });
+
+  const stop = fitDesktop(screen);
+  assert.deepEqual(screen.style, { aspectRatio: '1024 / 768', minHeight: '0' });
+  canvas.height = 0;
+  resize();
+  assert.equal(screen.style.aspectRatio, '1024 / 768');
+  Object.assign(canvas, { width: 1280, height: 720 });
+  resize();
+  assert.equal(screen.style.aspectRatio, '1280 / 720');
+  stop();
+  assert.equal(disconnect.mock.callCount(), 1);
+  assert.deepEqual(screen.style, { aspectRatio: '', minHeight: '' });
+});
+
+function mockDesktop(t) {
+  const original = globalThis.WebSocket;
+  let socket;
+  let client;
+  globalThis.WebSocket = class extends EventTarget {
+    static CLOSING = 2;
+    readyState = 0;
+    constructor(url, protocols) {
+      super();
+      assert.deepEqual(protocols, ['binary']);
+      socket = this;
+    }
+    close(code = 1000) {
+      this.readyState = 3;
+      this.dispatchEvent(Object.assign(new Event('close'), { code }));
+    }
+  };
+  t.after(() => { globalThis.WebSocket = original; });
+
+  class RFB extends EventTarget {
+    constructor(target, channel) {
+      super();
+      client = this;
+      assert.equal(channel, socket);
+      // Like noVNC, only expose the clean flag on disconnect.
+      channel.addEventListener('close', () => this.disconnect());
+    }
+    disconnect() {
+      this.dispatchEvent(new CustomEvent('disconnect', { detail: { clean: false } }));
+    }
+  }
+  const statuses = [];
+  return {
+    start: (Client = RFB) => attachDesktop(Client, {}, 'wss://example.test/', {}, status => statuses.push(status)),
+    get socket() { return socket; },
+    get client() { return client; },
+    statuses,
+  };
+}
+
+test('only native 4001 stops retries, including before the RFB handshake completes', t => {
+  const desktop = mockDesktop(t);
+  desktop.start();
+  desktop.socket.close(4001);
+  desktop.start();
+  desktop.client.dispatchEvent(new Event('connect'));
+  desktop.socket.close(4001);
+  for (const code of [1000, 1006]) {
+    desktop.start();
+    desktop.socket.close(code);
+  }
+  assert.deepEqual(desktop.statuses, ['replaced', 'connected', 'replaced', 'disconnected', 'disconnected']);
+});
+
+test('desktop cleanup ignores late events and closes sockets after failed initialization', t => {
+  const desktop = mockDesktop(t);
+  const stop = desktop.start();
+  const previous = desktop.socket;
+  stop();
+  assert.equal(previous.readyState, 3);
+  desktop.start();
+  previous.close(4001);
+  desktop.client.dispatchEvent(new Event('securityfailure'));
+  assert.deepEqual(desktop.statuses, ['authFailed']);
+  assert.equal(desktop.socket.readyState, 3);
+  assert.throws(() => desktop.start(class { constructor() { throw new Error('RFB failed'); } }), /RFB failed/);
+  assert.equal(desktop.socket.readyState, 3);
 });
 
 test('desktop URLs accept exactly one current lease without URLSearchParams.size', t => {
