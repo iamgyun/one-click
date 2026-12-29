@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ONECLICK · Windows 11 VM 미리보기</title><style>__DESKTOP_CSS__</style></head>
+<body><main><nav aria-label="Windows 11 VM 미리보기">
+<button id="paper" title="가상 논문 열기"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M9 3H30L40 13V44H9Z" fill="#f6faff"/><path d="M30 3V13H40" fill="#a5c7f5"/><path stroke="#357ace" stroke-width="2.5" d="M15 16H26M15 22H34M15 28H34M15 34H31"/></svg>report.txt</button>
+<button id="one" aria-label="체험 01 ransomware"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="10" fill="#ef384a"/><path d="M17 22V17a7 7 0 0 1 14 0V22" fill="none" stroke="white" stroke-width="3.4"/><rect x="12" y="21" width="24" height="17" rx="3" fill="white"/><circle cx="24" cy="28" r="2.7" fill="#ef384a"/><path stroke="#ef384a" stroke-width="2.9" d="M24 28V33"/></svg>ransomware</button>
+<button id="two" aria-label="체험 02 keylogger"><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="3" width="42" height="42" rx="10" fill="#536ada"/><rect x="8" y="14" width="32" height="21" rx="3" fill="white"/><g stroke="#536ada" stroke-width="2.8"><path d="M11 20H37M11 25H37" stroke-dasharray="3 2.75"/><path d="M16 30H32"/></g></svg>keylogger</button>
+<button id="editor" title="새 메모 열기"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="cover" x2=".7" y2="1"><stop stop-color="#9deaff"/><stop offset="1" stop-color="#0975cd"/></linearGradient></defs><rect x="5" y="5" width="38" height="40" rx="5" fill="url(#cover)"/><rect x="9" y="10" width="30" height="29" rx="2" fill="#fcfdff"/><path stroke="#344665" stroke-width="3" stroke-linecap="round" d="M12 4v6m8-6v6m8-6v6m8-6v6"/><path stroke="#80aed6" stroke-width="2" stroke-linecap="round" d="M14 17h20m-20 6h20m-20 6h20m-20 6h12"/></svg><span>메모장</span></button>
+<button id="reader" title="검색 사이트 선택하기"><svg viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="sky" x1=".3" x2=".6" y2="1"><stop stop-color="#2decdf"/><stop offset=".6" stop-color="#1275ea"/><stop offset="1" stop-color="#1841ad"/></linearGradient></defs><circle cx="24" cy="24" r="22" fill="url(#sky)"/><path stroke="#fff" stroke-width="2" opacity=".6" fill="none" d="M8 24h32M24 8v32"/><circle cx="24" cy="24" r="17" fill="none" stroke="#dffff6" stroke-width="2"/><path d="m35 12-7 16-16 8 8-17Z" fill="#fff"/><path d="M20 19 35 12l-7 16Z" fill="#fe7259"/></svg><span>브라우저</span></button>
+</nav>
+<aside hidden id="workspace" aria-label="실습 창">
+ <header>
+  <button id="editorTab" aria-pressed="false"><span>메모장</span></button>
+  <button id="readerTab" aria-pressed="false"><span>브라우저</span></button>
+  <span></span>
+  <button id="return" title="안내 창으로">안내로</button>
+  <button id="expand" title="크기 전환" aria-label="크기 전환"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx=".6"/></svg></button>
+  <button id="workClose" class="close" title="닫기" aria-label="닫기"><svg viewBox="0 0 12 12"><path d="M1 1l10 10m0-10L1 11"/></svg></button>
+ </header>
+ <iframe hidden title="메모장" id="editorFrame" sandbox="allow-scripts allow-downloads"></iframe>
+ <iframe hidden title="브라우저" id="readerFrame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"></iframe>
+</aside>
+<section aria-label="체험 진행 안내">
+<header id="move"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="0" y="0" width="28" height="28" rx="5" fill="#08090c"/><path d="M4 8h19v13H4zM4 8l9.5 8L23 8" fill="none" stroke="#fff" stroke-width="2"/><path d="M21 2l7 11H14z" fill="#ff2035"/><path stroke="white" d="M21 6v3m0 1v1"/></svg><span>ONECLICK　|　체험 안내</span>
+<div class="controls">
+<button id="min" aria-label="최소화" title="최소화"><svg viewBox="0 0 12 12"><path d="M1 6.5h10"/></svg></button>
+<button id="hide" class="close" aria-label="안내 창 닫기" title="안내 창 닫기"><svg viewBox="0 0 12 12"><path d="M1 1l10 10m0-10L1 11"/></svg></button>
+</div></header>
+<iframe id="guide" title="보내지 않은 문장" srcdoc="__GAME__"></iframe>
+</section></main>
+<footer>
+<div class="badge"><button id="restore" title="논문 소품 초기화" aria-label="소품 초기화"><svg viewBox="0 0 24 24" fill="none" stroke="#31557c" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 .6 6M4 5v5h5"/></svg></button><b>VM 미리보기</b></div>
+<button id="menu" aria-label="안내 창 보이기" title="안내 창 보이기"><svg viewBox="0 0 24 24" fill="#087ce3"><path d="M0 0H11V11H0ZM13 0H24V11H13ZM0 13H11V24H0ZM13 13H24V24H13Z"/></svg></button>
+<button id="folder" aria-label="report.txt 열기" title="report.txt"><svg viewBox="0 0 26 24"><path d="M1 2h9l3 3h12v16H1Z" fill="#ffa315"/><rect x="2" y="7" width="22" height="12" fill="white"/><path d="M0 10h12l2-2h12l-1 14H1Z" fill="#ffcc46"/><rect x="7" y="16" width="12" height="5" rx="1.4" fill="#1875ca"/></svg></button>
+<button id="editorButton" aria-label="메모장 열기" title="메모장"></button>
+<button id="readerButton" aria-label="브라우저 열기" title="브라우저"></button>
+<button id="guideButton" title="ONECLICK 체험 안내" aria-label="안내 창 표시 전환" class="started"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="0" y="0" width="28" height="28" rx="5" fill="#08090c"/><path d="M4 8h19v13H4zM4 8l9.5 8L23 8" fill="none" stroke="#fff" stroke-width="2"/><path d="M21 2l7 11H14z" fill="#ff2035"/><path stroke="white" d="M21 6v3m0 1v1"/></svg></button>
+<div class="tray"><span>⌃　가　<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1 7Q9 0 17 7M3.5 10Q9 5 14.5 10M6 13Q9 10 12 13"/><circle cx="9" cy="15" r="0.7"/></svg><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M1 7h3l4-4v12l-4-4H1ZM11 6a4 4 0 0 1 0 6M13 3a8 8 0 0 1 0 12"/></svg></span><time id="clock"></time></div></footer>
+<div id="note" role="status"></div>
+<dialog aria-labelledby="label"><header><span id="label"></span><button class="close" id="close" title="닫기" aria-label="닫기" autofocus><svg viewBox="0 0 12 12"><path d="M1 1l10 10m0-10L1 11"/></svg></button></header><iframe title="연습용 소품" id="prop" sandbox></iframe></dialog>
+<script>
+const props=__PROPS__;
+const el=id=>document.getElementById(id), win=document.querySelector('section'), dialog=document.querySelector('dialog');
+let locked=false,timer;
+function preview(key){
+ el('label').textContent=({paper:'report.txt　-　메모장',one:'체험 01　/　ransomware',retry:'report.txt'})[key];
+ dialog.showModal();
+ const frame=document.createElement('iframe');
+ frame.id='prop';frame.title='연습용 소품';
+ frame.setAttribute('sandbox','');
+ frame.srcdoc=props[key==='retry'?'one':key];
+ el('prop').replaceWith(frame);
+}
+el('folder').onclick=el('paper').onclick=()=>preview(locked?'retry':'paper');
+el('one').onclick=()=>{locked=true;preview('one')};
+// A visual selection in the simulated desktop has no access to text or files.
+el('two').onclick=()=>{el('two').classList.remove('cue');el('two').classList.add('selected')};
+// These are two isolated, in-memory mock window tabs. Only the participant
+// moves between them. The guide receives no searches, text or activity data.
+const work=el('workspace'), apps=['editor','reader'];
+let activeApp=null;
+function hideWork(){
+ work.hidden=true;
+ for(const id of apps)el(id+'Button').classList.remove('started');
+}
+function openWork(id){
+ activeApp=id;
+ work.hidden=false;
+ for(const name of apps){
+  const active=name===id,frame=el(name+'Frame');
+  frame.hidden=!active;
+  el(name+'Tab').setAttribute('aria-pressed',String(active));
+  el(name+'Button').classList.toggle('started',active);
+  if(active&&!frame.hasAttribute('srcdoc'))frame.srcdoc=props[name];
+ }
+}
+for(const id of apps){
+ for(const target of [el(id+'Button'),el(id+'Tab')]){
+  const icon=el(id).querySelector('svg').cloneNode(true);
+  icon.querySelector('defs')?.remove();
+  target.prepend(icon);
+ }
+ el(id).onclick=el(id+'Tab').onclick=()=>openWork(id);
+ el(id+'Button').onclick=()=>!work.hidden&&activeApp===id?hideWork():openWork(id);
+}
+el('workClose').onclick=hideWork;
+el('return').onclick=()=>{hideWork();visible(true)};
+el('expand').onclick=()=>work.classList.toggle('wide');
+el('close').onclick=()=>dialog.close();
+dialog.onclose=()=>{el('prop').removeAttribute('srcdoc')};
+function message(t){clearTimeout(timer);el('note').textContent=t;timer=setTimeout(()=>el('note').textContent='',2600)}
+el('restore').onclick=()=>{locked=false;message('논문 소품을 초기화했습니다. 안내 창의 진행 기록은 유지됩니다.')};
+function visible(on){win.hidden=!on;el('guideButton').classList.toggle('started',on);if(on&&(innerWidth<748||work.classList.contains('wide')))hideWork()}
+el('guideButton').onclick=()=>visible(win.hidden||(!work.hidden&&(innerWidth<748||work.classList.contains('wide'))));
+el('menu').onclick=()=>visible(true);
+el('min').onclick=()=>visible(false);
+el('hide').onclick=()=>{visible(false);message(el('guide').contentDocument.documentElement.lang==='en'?'Select the envelope on the taskbar to return.':'작업 표시줄의 편지 아이콘으로 돌아올 수 있습니다.')};
+const bar=el('move');
+el('guide').addEventListener('load',()=>{
+ const doc=el('guide').contentDocument;
+ // Only the guide's current scene number controls prop cues.
+ const syncProps=()=>{
+  const current=doc.querySelector('article')?.dataset.id;
+  if(current==='13'||doc.getElementById('poster'))locked=false;
+  el('two').classList.toggle('cue',current==='14');
+  el('two').classList.remove('selected');
+  if(current==='14'){
+   hideWork();
+   el('two').scrollIntoView({block:'nearest'});
+  }
+ };
+ new MutationObserver(syncProps).observe(doc.querySelector('main'),{childList:true});
+ syncProps();
+ const syncCaption=()=>{
+  const eng=doc.documentElement.lang==='en';
+  el('two').title=eng?'Simulation icon':'모의 아이콘';
+  bar.querySelector('span').textContent=eng?'ONECLICK　|　Guide':'ONECLICK　|　체험 안내';
+  el('guide').title=eng?'The Unsent Message':'보내지 않은 문장';
+  el('guideButton').title=eng?'ONECLICK Guide':'ONECLICK 체험 안내';
+  for(const [id,ko,en] of [['min','최소화','Minimize'],['hide','안내 창 닫기','Close guide'],['guideButton','안내 창 표시 전환','Toggle guide'],['menu','안내 창 보이기','Show guide']]){
+   const caption=eng?en:ko;
+   el(id).setAttribute('aria-label',caption);
+   if(id!=='guideButton')el(id).title=caption;
+  }
+  for(const [id,ko,en] of [['editor','메모장','Notepad'],['reader','브라우저','Browser']]){
+   const value=eng?en:ko;
+   el(id).querySelector('span').textContent=el(id+'Tab').querySelector('span').textContent=value;
+   el(id+'Button').title=el(id+'Frame').title=value;
+   el(id).title=eng?(id==='editor'?'Open a new note':'Choose a search site'):(id==='editor'?'새 메모 열기':'검색 사이트 선택하기');
+   el(id+'Button').setAttribute('aria-label',eng?'Open '+value:value+' 열기');
+  }
+  el('return').textContent=eng?'Guide':'안내로';
+ };
+ new MutationObserver(syncCaption).observe(doc.documentElement,{attributes:true,attributeFilter:['lang']});
+ syncCaption();
+});
+function tick(){const now=new Date();el('clock').innerHTML=now.toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'})+'<br>'+[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')}
+tick();setInterval(tick,20000);
+</script></body></html>

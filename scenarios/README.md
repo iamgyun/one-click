@@ -1,6 +1,8 @@
 # 통합 사고 대응 게임
 
-시뮬레이션 구현: @harold820, @iamgyun. 디자인·웹 화면은 @HuminKang, 백엔드 주 담당은 @taehyeon-git입니다. 현재는 기획 초안이며 실행 프로그램은 없습니다.
+시뮬레이션 구현: @harold820, @iamgyun. 디자인·웹 화면은 @HuminKang, 백엔드 주 담당은 @taehyeon-git입니다.
+
+VM 안에서 실행하는 **[ONECLICK 체험 진행 도구](oneclick/README.md)**를 제공합니다. 논문 제출을 앞둔 연구자의 파일 잠금·입력 유출 이야기를 34개 장면, 퀴즈 10개와 결말 5개로 진행합니다. [EXE](oneclick/release/gamestart.exe), [기능 명세](oneclick/docs/specification.md), [시나리오 PDF](oneclick/docs/OneClick-story.pdf), [전체 대본 PDF](oneclick/docs/OneClick-scenario.pdf), [검증 기록](oneclick/docs/verification.md)을 함께 제공합니다. 참가자는 안내된 활동 후 다음 버튼을 누르며, 결과는 안내 화면의 선택으로 계산합니다.
 
 ## 공통 목표와 흐름
 

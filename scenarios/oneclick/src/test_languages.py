@@ -1,0 +1,111 @@
+"""Check both languages offline, including mid-run changes, branches and scoring."""
+import re
+from playwright.sync_api import sync_playwright
+from test_story import HTML, PLAY, route
+from test_compact import LAYOUT
+
+SIZES = [(345,435),(360,470),(400,554),(470,615),(980,710),(1366,768)]
+CHECK=r"""() => {
+ const issues=[];
+ function check(id,root=main) {
+   const text=root.innerText.replaceAll('한국어','');
+   const problem=text.match(/.{0,30}(?:[가-힣]|undefined|《|》|\$\{).{0,30}/);
+   if(problem) issues.push(id+' '+problem[0]);
+   if(document.documentElement.scrollWidth>innerWidth+1) issues.push(id+' overflow');
+ }
+ const save=()=>JSON.stringify([scene?.id,historyLog,pending,selected,soundOn,
+   $('#liveScore')?.textContent, $('#quizCount')?.textContent]);
+ function swap(id) {
+   const state=save();
+   $('.language').click();
+   $('.language').click();
+   if(save()!==state || !english)issues.push(id+' state');
+   check(id);
+ }
+ $('.language').click();
+ check('poster');
+ $('#start').click();
+ check('howto');
+ if($('#howto .language')) swap('howto');
+ $('#begin').click();
+ $('#actions .primary').click();
+ for (const s of book.scenes) {
+   show(s.id);
+   swap(s.id);
+   if(['16','17','18'].includes(s.id)){
+     if(!$('.panel .guideName')||$('input,textarea'))issues.push(s.id+' unexpected controls');
+   }
+   if(s.id==='05') {
+     if(!$('.caution').textContent.includes('Sophos') ||
+        $('.caution').getBoundingClientRect().bottom>$('.wheel').getBoundingClientRect().top)
+       issues.push('warning position');
+   }
+   if(s.id==='08'){
+     $('#actions .choice').click();
+     swap(s.id+' selection');
+     $('#actions .primary').click();
+     swap(s.id+' verdict');
+   }
+   for(const [i,o] of s.options.entries())if(o.feedback){
+     show(s.id); pick(i); swap(s.id+' feedback '+i);
+   }
+ }
+ for(const fn of [logView,()=>references(true),restart]){fn();check('dialog',modal);modal.close()}
+ poster();
+ return issues;
+}"""
+
+
+def main():
+    errors=[]
+    with sync_playwright() as pw:
+        br=pw.chromium.launch(channel='chrome', headless=True)
+        for w,h in SIZES:
+            p=br.new_page(viewport=dict(width=w,height=h), reduced_motion='reduce')
+            p.on('pageerror',lambda exc:errors.append(str(exc)))
+            for pattern in ('https://**/*','http://**/*'):
+                p.route(pattern,lambda r:(errors.append(r.request.url),r.abort()))
+            p.goto(HTML.as_uri())
+            p.evaluate("async()=>{await document.fonts.ready;await document.querySelector('img').decode()}")
+            issues=p.evaluate(CHECK)
+            if 360<=w<=470:
+                issues.extend(p.evaluate(LAYOUT, {"scenes":True})['issues'])
+            print(w, 'English issues', issues[:6], flush=True)
+            errors.extend(issues)
+            if w in (400,1366):
+                p.evaluate(PLAY,route({4:1},sample=3,reroll=4))
+                p.locator('summary').click()
+                assert '90' in p.locator('#results .score').inner_text()
+                assert not re.search('[가-힣]',p.locator('#results').inner_text())
+                p.get_by_role('button',name='History',exact=True).click()
+                assert not re.search('[가-힣]',p.locator('#modal').inner_text())
+                p.locator('#modal .head button').click()
+                p.locator('.language').click()
+                assert p.locator('details').get_attribute('open') is not None
+                assert '90' in p.locator('#results .score').inner_text()
+                p.locator('#results .item button').first.click()
+                p.locator('#actions .choice').nth(1).click()
+                p.locator('.language').click()
+                assert p.locator('.result').is_visible()
+                assert ''.join(p.locator('#quizCount').inner_text().split())=='1/10'
+                p.locator('#actions .primary').click()
+                assert '4%' in p.locator('.caution').inner_text()
+                p.evaluate('Math.random=()=>0.04')
+                p.locator('#actions .primary').click()
+                p.locator('.receipt').wait_for(timeout=3000)
+                assert p.locator('.receipt .big').inner_text()=='96%'
+                assert all(x in p.locator('.caution').inner_text()
+                           for x in ['31%','80%','93%','Hiscox','Cybereason','CrowdStrike'])
+                assert p.locator('#actions .primary').inner_text()=='Choose a response'
+                p.locator('.language').click()
+                assert p.locator('#actions .primary').inner_text()=='대응 방법 선택하기'
+                p.locator('#actions .primary').click()
+                assert p.locator('article').get_attribute('data-id')=='08'
+            p.close()
+        br.close()
+    assert not errors,errors[:15]
+    print("PASS bilingual instructions, 34 scenes, feedback, history, scores, results and wheel")
+
+
+if __name__=='__main__':
+    main()

@@ -1,0 +1,20 @@
+{
+  "돈을 내도 전부 되찾는다는 보장은 없습니다.": "Paying does not guarantee a full recovery.",
+  "보안 기업 소포스(Sophos) 조사에서 몸값을 내고 데이터를 일부라도 되찾은 1,107개 조직 중 전부 복구한 곳은 4%에 불과했습니다.": "In a Sophos survey, only 4% of the 1,107 organizations that paid a ransom and recovered some data got all of it back.",
+  "Sophos 2022, 15쪽": "Sophos 2022, p. 15",
+  "파일을 되찾아도 협박이 끝난다는 보장은 없습니다.": "The threats can continue even after you get your files back.",
+  "히스콕스(Hiscox)의 2025년 조사에서 몸값을 낸 기업의 31%가 돈을 더 요구받았습니다. 공격자가 빼낸 사본을 지웠는지는 파일을 열어 봐도 알 수 없습니다.": "In a 2025 Hiscox survey, 31% of businesses that paid were asked for more money. Opening a restored file cannot tell you whether the attacker deleted a stolen copy.",
+  "Hiscox 2025 · 영국 NCSC": "Hiscox 2025 · UK NCSC",
+  "공격자는 한 번 돈을 낸 사람을 다시 노릴 수 있습니다.": "Paying once can make you a target again.",
+  "히스콕스(Hiscox)의 2025년 조사에서 몸값을 낸 기업의 31%가 돈을 더 요구받았습니다.\n사이버리즌(Cybereason)의 2021년 조사에서 몸값을 낸 조직의 80%가 다시 공격받았습니다. 같은 회사의 2024년 조사에서는 재침해 대부분이 12개월 안에 일어났습니다.\n공격자는 파일을 잠그기 전에 자료를 빼내고 공개하겠다고 협박하기도 합니다. 크라우드스트라이크(CrowdStrike)의 2025년 조사에서 몸값을 낸 조직의 93%가 데이터 도난을 보고했습니다.": "In a 2025 Hiscox survey, attackers demanded more money from 31% of businesses that paid.\nIn a 2021 Cybereason survey, 80% of organizations that paid were attacked again. A separate 2024 survey by the same company found that most repeat breaches occurred within 12 months.\nAttackers may steal data before locking files, then threaten to publish it. In CrowdStrike’s 2025 survey, 93% of organizations that paid reported data theft.",
+  "Hiscox · Cybereason · CrowdStrike · 영국 NCSC": "Hiscox · Cybereason · CrowdStrike · UK NCSC",
+  "파일이 열려도 유출 위험은 남습니다.": "A restored file may still be in someone else’s hands.",
+  "크라우드스트라이크(CrowdStrike)의 2025년 조사에서 몸값을 낸 조직의 93%가 데이터 도난을, 83%가 재공격을 보고했습니다. 두 피해를 모두 겪은 곳도 있습니다.\n내가 가진 파일을 되찾아도 공격자가 빼낸 사본까지 지워지지는 않습니다. 누군가 자료를 공개하겠다고 협박하면 그 사실도 보안팀에 알리세요.": "In CrowdStrike’s 2025 survey, 93% of organizations that paid reported data theft and 83% reported another attack. Some experienced both.\nGetting your files back won’t erase any copies an attacker has taken. Report any threat to publish the data to your security team as well.",
+  "CrowdStrike 2025 · 영국 NCSC": "CrowdStrike 2025 · UK NCSC",
+  "저장하지 않은 글도 노출될 수 있습니다.": "Even unsaved text can be exposed.",
+  "키로거는 키보드에서 누른 키를 기록할 수 있습니다. 화면에 비밀번호가 점으로 보여도 입력 과정에서 노출될 수 있습니다.": "A keylogger can record the keys you press. A password can be exposed as you type, even if you only see dots on the screen.",
+  "NIST · Key logger": "NIST · Key logger",
+  "본인이 요청하지 않은 로그인은 거절하세요.": "Reject sign-in requests you didn’t initiate.",
+  "마이크로소프트 연구진이 비밀번호 유출과 공격 시도가 확인된 기업 계정 7,861개를 분석한 결과, 다중 인증이 공격의 약 98.6%를 막았습니다.": "Microsoft researchers studied 7,861 work accounts with leaked passwords and confirmed attack attempts. Multifactor authentication blocked about 98.6% of those attacks.",
+  "Microsoft Research 2023, 5쪽 · 호주 사이버보안센터": "Microsoft Research 2023, p. 5 · Australian Cyber Security Centre"
+}
