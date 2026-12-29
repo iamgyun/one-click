@@ -71,8 +71,8 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_read_timeout 360s;
-        proxy_send_timeout 360s;
+        proxy_read_timeout 1300s;
+        proxy_send_timeout 1300s;
     }
 
     location ^~ /ws/ {

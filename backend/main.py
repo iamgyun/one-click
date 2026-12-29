@@ -70,7 +70,7 @@ class Settings:
     websockify_bind: str = "127.0.0.1"
     websockify_port: int = 6080
     internal_auth_token: str = ""
-    session_duration_seconds: int = 300
+    session_duration_seconds: int = 1200
     reconnect_grace_seconds: int = 60
     browser_session_seconds: int = 3600
     prepare_timeout_seconds: int = 60
@@ -91,7 +91,7 @@ class Settings:
             websockify_bind=os.getenv("WEBSOCKIFY_BIND", "127.0.0.1"),
             websockify_port=int(os.getenv("WEBSOCKIFY_PORT", "6080")),
             internal_auth_token=os.getenv("INTERNAL_AUTH_TOKEN", ""),
-            session_duration_seconds=int(os.getenv("SESSION_DURATION_SECONDS", "300")),
+            session_duration_seconds=int(os.getenv("SESSION_DURATION_SECONDS", "1200")),
             reconnect_grace_seconds=int(os.getenv("RECONNECT_GRACE_SECONDS", "60")),
         )
 
@@ -327,6 +327,7 @@ class WebsockifyBridge:
                 self.process is not None
                 and self.process.poll() is None
                 and self._listening()
+                and self._vnc_reachable()
             )
 
     def drain(self) -> bool:

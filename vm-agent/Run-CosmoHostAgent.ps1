@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$GuestIp,
-    [ValidateSet('clean', 'clean-tools')]
+    [ValidateSet('clean', 'clean-tools', 'claen')]
     [string]$SnapshotName = 'clean'
 )
 

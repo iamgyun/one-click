@@ -17,12 +17,20 @@ from local_secrets import read_secret, validate_native_root
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the loopback-only ONE CLICK API")
     parser.add_argument("--preview", action="store_true", help="Start without VM secrets")
     parser.add_argument("--funnel-origin", metavar="HTTPS_ORIGIN", help="Prepare for this device's Funnel URL")
     parser.add_argument("--public-origin", metavar="HTTPS_ORIGIN", help="Pages URL in front of the Funnel")
-    options = parser.parse_args(sys.argv[1:])
+    parser.add_argument(
+        "--vnc-port", type=int, choices=(5903, 5905), default=5903,
+        help="Use direct VMware VNC (5903) or the fixed Windows loopback relay (5905)",
+    )
+    return parser.parse_args(sys.argv[1:] if argv is None else argv)
+
+
+def main() -> None:
+    options = parse_args()
     preview = options.preview
     if options.public_origin and not options.funnel_origin:
         raise SystemExit("--public-origin requires --funnel-origin")
@@ -74,7 +82,7 @@ def main() -> None:
         environment["VNC_PASSWORD"] = vnc_password
         environment["HOST_AGENT_BASE_URL"] = "http://127.0.0.1:9000"
         environment["VNC_HOST"] = "127.0.0.1"
-    environment["VNC_PORT"] = "5903"
+    environment["VNC_PORT"] = str(options.vnc_port)
     environment["DATABASE_PATH"] = str(ROOT / "var" / "oneclick.sqlite3")
     environment["WEBSOCKIFY_BIN"] = str(ROOT / ".venv" / "bin" / "websockify")
     os.chdir(ROOT)

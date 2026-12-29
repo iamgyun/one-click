@@ -564,6 +564,23 @@ def test_real_websockify_child_closes_listener_on_drain():
         assert bridge.healthy() is False
 
 
+def test_bridge_health_rechecks_the_vnc_banner_even_when_proxy_is_listening(monkeypatch):
+    with RfbStub() as stub, TemporaryDirectory() as directory:
+        config = settings(Path(directory) / "db.sqlite3")
+        config = Settings(**{
+            **config.__dict__,
+            "vnc_host": "127.0.0.1",
+            "vnc_port": stub.port,
+        })
+        bridge = WebsockifyBridge(config)
+        bridge.process = type("RunningProcess", (), {"poll": lambda self: None})()
+        monkeypatch.setattr(bridge, "_listening", lambda: True)
+
+        assert bridge.healthy() is True
+        stub.banner = b"HTTP/1.1 200\n"
+        assert bridge.healthy() is False
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux child wrapper")
 def test_websockify_child_accepts_path_executable(monkeypatch):
     executable = Path(sys.executable).parent / "websockify"
