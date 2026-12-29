@@ -5,11 +5,9 @@ import StartPage from './shared/home/StartPage.jsx';
 import ExperiencePage from './experience/ExperiencePage.jsx';
 import InputRecordingConsent from './shared/InputRecordingConsent.jsx';
 import { readEntryConsent, saveEntryConsent } from './shared/tabSession.js';
+import { entryView, recordingConsentRequired, startView } from './shared/recordingFeature.js';
 
-function viewFromHash(consented) {
-  if (window.location.hash !== '#experience') return 'home';
-  return consented ? 'experience' : 'consent';
-}
+const requiresRecordingConsent = recordingConsentRequired(import.meta.env?.VITE_INPUT_RECORDING_ENABLED);
 
 export default function App() {
   const [language, setLanguage] = useState(() => {
@@ -19,11 +17,11 @@ export default function App() {
       return 'en';
     }
   });
-  const [view, setView] = useState(() => viewFromHash(readEntryConsent()));
+  const [view, setView] = useState(() => entryView(window.location.hash, readEntryConsent(), requiresRecordingConsent));
   const copy = translations[language];
 
   useEffect(() => {
-    saveEntryConsent(view === 'experience');
+    saveEntryConsent(requiresRecordingConsent && view === 'experience');
   }, [view]);
 
   useEffect(() => {
@@ -36,7 +34,7 @@ export default function App() {
   }, [language]);
 
   useEffect(() => {
-    const syncView = () => setView(current => viewFromHash(current === 'experience'));
+    const syncView = () => setView(current => entryView(window.location.hash, current === 'experience', requiresRecordingConsent));
     window.addEventListener('hashchange', syncView);
     return () => window.removeEventListener('hashchange', syncView);
   }, []);
@@ -44,6 +42,11 @@ export default function App() {
   function openExperience() {
     window.location.hash = 'experience';
     setView('experience');
+  }
+
+  function startExperience() {
+    if (startView(requiresRecordingConsent) === 'experience') openExperience();
+    else setView('consent');
   }
 
   function closeExperience() {
@@ -72,9 +75,14 @@ export default function App() {
         </div>
       </header>
       {view === 'experience' ? (
-        <ExperiencePage copy={copy.experience} consentCopy={copy.recordingConsent} onBack={closeExperience} />
+        <ExperiencePage
+          copy={copy.experience}
+          consentCopy={copy.recordingConsent}
+          requiresRecordingConsent={requiresRecordingConsent}
+          onBack={closeExperience}
+        />
       ) : (
-        <StartPage copy={copy} onStart={() => setView('consent')} />
+        <StartPage copy={copy} onStart={startExperience} />
       )}
       {view === 'consent' && (
         <InputRecordingConsent

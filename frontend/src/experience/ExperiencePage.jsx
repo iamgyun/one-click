@@ -11,11 +11,11 @@ function formatTime(seconds) {
   return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export default function ExperiencePage({ copy, consentCopy, onBack }) {
+export default function ExperiencePage({ copy, consentCopy, requiresRecordingConsent = false, onBack }) {
   const {
     phase, remaining, csrfToken, leaseId, failure, canBegin, restarting,
     needsConsent, confirmConsent, endSession, retry,
-  } = useSession();
+  } = useSession({ requiresRecordingConsent });
   const [consentOpen, setConsentOpen] = useState(false);
   const [connection, setConnection] = useState('connecting');
   const active = phase === 'active';
@@ -96,7 +96,8 @@ export default function ExperiencePage({ copy, consentCopy, onBack }) {
               <button
                 className="action-button experience__button"
                 type="button"
-                onClick={() => setConsentOpen(true)}
+                onClick={requiresRecordingConsent ? () => setConsentOpen(true) : confirmConsent}
+                disabled={!requiresRecordingConsent && !canConfirm}
               >
                 <Icon name={restarting ? 'retry' : 'monitor'} size={19} />
                 {needsConsent ? consentCopy.connect : startLabel}
@@ -122,7 +123,7 @@ export default function ExperiencePage({ copy, consentCopy, onBack }) {
         {practiceNote}
         {screenPhase === 'active' && <p className="experience__touch">{copy.touch}</p>}
       </div>
-      {consentOpen && (
+      {requiresRecordingConsent && consentOpen && (
         <InputRecordingConsent
           key={needsConsent ? leaseId : 'start'}
           copy={consentCopy}

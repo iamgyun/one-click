@@ -1,6 +1,6 @@
 // Bump the version when the scope or wording of the consent changes.
-const ENTRY_KEY = 'oneclick-consent-keylogger-v1-entry';
-const VM_KEY = 'oneclick-consent-keylogger-v1-lease';
+const ENTRY_KEY = 'oneclick-consent-keylogger-v2-entry';
+const VM_KEY = 'oneclick-consent-keylogger-v2-lease';
 const RESTORING_KEY = 'oneclick-vm-restoring';
 
 function read(key) {
