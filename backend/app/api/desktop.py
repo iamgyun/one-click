@@ -38,5 +38,11 @@ def desktop_auth(request: Request) -> Response:
     with Session(request.app.state.engine) as db:
         now = timestamp()
         browser = require_browser(db, request, now)
-        require_desktop_lease(db, browser, lease_id, now)
+        require_desktop_lease(
+            db,
+            browser,
+            lease_id,
+            now,
+            grace_seconds=request.app.state.settings.reconnect_grace_seconds,
+        )
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

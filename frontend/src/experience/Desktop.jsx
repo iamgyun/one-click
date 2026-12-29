@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { attachDesktop } from './desktopClient.js';
+import { createDesktopHeartbeat } from './desktopHeartbeat.js';
 import { desktopUrl, request } from './sessionApi.js';
 
 const RETRY_DELAYS = [750, 1500, 3000];
@@ -12,6 +13,7 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
     let stopClient;
     let reconnectTimer;
     let attempts = 0;
+    const heartbeat = createDesktopHeartbeat({ leaseId, csrfToken });
     onConnection('connecting');
 
     function scheduleReconnect() {
@@ -47,6 +49,7 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
 
         stopClient = attachDesktop(RFB, targetRef.current, url, access.vnc_credentials, status => {
           if (cancelled) return;
+          if (status !== 'connected') heartbeat.disconnected();
           if (status === 'replaced') {
             cancelled = true;
             window.clearTimeout(reconnectTimer);
@@ -54,7 +57,10 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
           } else if (status === 'disconnected') {
             scheduleReconnect();
           } else {
-            if (status === 'connected') attempts = 0;
+            if (status === 'connected') {
+              attempts = 0;
+              heartbeat.connected();
+            }
             onConnection(status);
           }
         });
@@ -70,6 +76,7 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
     return () => {
       cancelled = true;
       window.clearTimeout(reconnectTimer);
+      heartbeat.close();
       stopClient?.();
     };
   }, [csrfToken, leaseId, onConnection, onReplaced]);

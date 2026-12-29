@@ -273,6 +273,7 @@ class LifecycleService:
                     slot.state = experience.status = "ACTIVE"
                     experience.expires_at = now + self.settings.session_duration_seconds
                     experience.disconnect_deadline = now + self.settings.reconnect_grace_seconds
+                    experience.last_heartbeat_at = now
                 return
             if slot.state != "RESETTING" or slot.reset_operation_id != operation_id:
                 return
@@ -309,8 +310,7 @@ class LifecycleService:
         operation.status = "FAILED"
         operation.error_code = code
 
-    @staticmethod
-    def _expired_reason(db: Session, experience: Experience, now: int) -> str | None:
+    def _expired_reason(self, db: Session, experience: Experience, now: int) -> str | None:
         browser = db.get(BrowserSession, experience.browser_session_id)
         if browser is None or browser.expires_at <= now:
             return "BROWSER_EXPIRED"
@@ -320,5 +320,12 @@ class LifecycleService:
             if experience.expires_at is None or experience.expires_at <= now:
                 return "SESSION_EXPIRED"
             if experience.disconnect_deadline is not None and experience.disconnect_deadline <= now:
+                return "RECONNECT_TIMEOUT"
+            if (
+                experience.disconnect_deadline is None
+                and experience.last_heartbeat_at is not None
+                and experience.last_heartbeat_at + self.settings.reconnect_grace_seconds <= now
+            ):
+                # A proxy can leave the upstream WebSocket open after its browser disappears.
                 return "RECONNECT_TIMEOUT"
         return None

@@ -198,7 +198,14 @@ def desktop_access(payload: DesktopRequest, request: Request) -> dict:
         now = timestamp()
         browser = require_browser(db, request, now)
         require_csrf(request, browser)
-        require_desktop_lease(db, browser, str(payload.lease_id), now, public_request=True)
+        require_desktop_lease(
+            db,
+            browser,
+            str(payload.lease_id),
+            now,
+            grace_seconds=request.app.state.settings.reconnect_grace_seconds,
+            public_request=True,
+        )
         settings = request.app.state.settings
         result = {
             "websocket_url": "ws"
@@ -210,6 +217,35 @@ def desktop_access(payload: DesktopRequest, request: Request) -> dict:
         if password:
             result["vnc_credentials"] = {"password": password}
         return result
+
+
+@router.post(
+    "/session/heartbeat",
+    response_model=dict[str, bool],
+    responses=errors(401, 403, 409, 503),
+    dependencies=[Depends(browser_cookie)],
+    openapi_extra={"parameters": [CSRF]},
+    description="Refreshes only the current connected desktop presence, never its lease expiry.",
+)
+def desktop_heartbeat(payload: DesktopRequest, request: Request) -> dict:
+    require_origin(request)
+    with write_session(request.app.state.engine) as db:
+        now = timestamp()
+        browser = require_browser(db, request, now)
+        require_csrf(request, browser)
+        experience = require_desktop_lease(
+            db,
+            browser,
+            str(payload.lease_id),
+            now,
+            grace_seconds=request.app.state.settings.reconnect_grace_seconds,
+            public_request=True,
+        )
+        if experience.disconnect_deadline is not None:
+            # A heartbeat from a closed or not-yet-open desktop cannot cancel grace.
+            raise ApiError(409, "DESKTOP_NOT_CONNECTED", "화면 연결이 필요합니다.")
+        experience.last_heartbeat_at = now
+    return {"ok": True}
 
 
 @router.post(

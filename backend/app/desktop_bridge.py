@@ -171,14 +171,30 @@ def connection_presence(
                     experience.disconnect_deadline is not None
                     and experience.disconnect_deadline <= now
                 )
+                or (
+                    experience.disconnect_deadline is None
+                    and experience.last_heartbeat_at is not None
+                    and experience.last_heartbeat_at + grace <= now
+                )
             ):
                 raise ApiError(403, "DESKTOP_FORBIDDEN", "화면 연결 사용권이 만료되었습니다.")
             experience.disconnect_deadline = None
+            experience.last_heartbeat_at = now
         elif current and experience.disconnect_deadline is None:
             # A failed reconnect must not move an already-expired grace deadline.
+            stopped_at = timestamp() if disconnected_at is None else disconnected_at
+            heartbeat_deadline = (
+                experience.last_heartbeat_at + grace
+                if experience.last_heartbeat_at is not None
+                else None
+            )
+            # If the proxy held a dead socket past its heartbeat deadline,
+            # its eventual close must not grant another full grace period.
             experience.disconnect_deadline = (
-                timestamp() if disconnected_at is None else disconnected_at
-            ) + grace
+                heartbeat_deadline
+                if heartbeat_deadline is not None and heartbeat_deadline <= stopped_at
+                else stopped_at + grace
+            )
 
 
 def check_socket(websocket: WebSocket, lease_id: str) -> None:
@@ -186,7 +202,13 @@ def check_socket(websocket: WebSocket, lease_id: str) -> None:
     with Session(websocket.app.state.engine) as db:
         now = timestamp()
         browser = require_browser(db, websocket, now)
-        require_desktop_lease(db, browser, lease_id, now)
+        require_desktop_lease(
+            db,
+            browser,
+            lease_id,
+            now,
+            grace_seconds=websocket.app.state.settings.reconnect_grace_seconds,
+        )
 
 
 async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -> None:

@@ -82,6 +82,7 @@ test('path escapes, unsupported methods, and cross-site origins never reach upst
     [context('/api/admin/reset'), 'api', 404],
     [context('/api/availability', { method: 'OPTIONS' }), 'api', 405],
     [context('/api/session/start', { method: 'GET' }), 'api', 405],
+    [context('/api/session/heartbeat', { method: 'GET' }), 'api', 405],
     [context('/api/session/start', {
       method: 'POST',
       headers: { Origin: 'https://attacker.invalid' },
@@ -94,6 +95,24 @@ test('path escapes, unsupported methods, and cross-site origins never reach upst
     assert.equal(result.status, status);
     assert.equal(typeof (await result.json()).error.code, 'string');
   }
+});
+
+test('desktop heartbeat forwards only the authenticated fixed route', async () => {
+  const ctx = context('/api/session/heartbeat', {
+    method: 'POST',
+    headers: { Origin: PAGE_ORIGIN, Cookie: 'oneclick_session=abc', 'X-CSRF-Token': 'csrf' },
+    body: JSON.stringify({ lease_id: 'lease-1' }),
+  });
+  const result = await proxyRequest(ctx, 'api', async (target, init) => {
+    assert.equal(target, `${FUNNEL_ORIGIN}/api/session/heartbeat`);
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.get('cookie'), 'oneclick_session=abc');
+    assert.equal(init.headers.get('x-csrf-token'), 'csrf');
+    assert.equal(init.headers.get('x-edge-secret'), SECRET);
+    return Response.json({ ok: true });
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ok: true });
 });
 
 test('proxy method errors and upstream 405 preserve the API error contract', async () => {
