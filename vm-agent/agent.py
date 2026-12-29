@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import base64
 import hmac
+import http.client
 import ipaddress
 import json
+import math
 import os
 import re
+import socket
 import sqlite3
 import subprocess
 import threading
@@ -20,14 +23,11 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from urllib.error import HTTPError, URLError
+from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent.parent
 OPERATION_ID = re.compile(r"[A-Za-z0-9_-]{8,128}\Z")
-OPERATION_PATH = re.compile(r"/internal/operations/([A-Za-z0-9_-]{8,128})\Z")
 PRIVATE_RANGES = tuple(
     ipaddress.ip_network(network)
     for network in (
@@ -40,6 +40,13 @@ PRIVATE_RANGES = tuple(
 TAILNET_RANGE = ipaddress.ip_network("100.64.0.0/10")
 REQUEST_TIMEOUT_SECONDS = 5
 SHUTDOWN_GRACE_SECONDS = 15
+TERMINAL_WRITE_ATTEMPTS = 3
+
+
+def remaining(deadline: float | None, maximum: float) -> float:
+    if deadline is None:
+        return maximum
+    return min(maximum, max(0.0, deadline - time.monotonic()))
 
 
 def private_ipv4(value: str, *, allow_tailnet: bool = False) -> bool:
@@ -137,10 +144,19 @@ class Config:
         if ready_port is not None and not 1 <= ready_port <= 65535:
             raise ValueError("VM_READY_URL port is invalid")
 
-        db_path = Path(
-            os.environ.get(
-                "HOST_AGENT_DB_PATH", str(ROOT / "var" / "host-agent.sqlite3")
+        db_setting = os.environ.get("HOST_AGENT_DB_PATH", "var/host-agent.sqlite3")
+        if not db_setting.strip():
+            raise ValueError("HOST_AGENT_DB_PATH must name a database file")
+        windows_db_path = PureWindowsPath(db_setting)
+        db_path = Path(db_setting)
+        if not db_path.is_absolute() and windows_db_path.anchor:
+            raise ValueError(
+                "HOST_AGENT_DB_PATH must be a plain relative or fully absolute path"
             )
+        db_path = (
+            (ROOT / db_path).resolve()
+            if not db_path.is_absolute()
+            else db_path.resolve()
         )
         config = cls(
             vmrun_path=vmrun_path,
@@ -159,8 +175,15 @@ class Config:
         )
         if not 1 <= config.port <= 65535 or not 1 <= config.vnc_port <= 65535:
             raise ValueError("HOST_AGENT_PORT and VNC_PORT must be valid ports")
-        if min(config.command_timeout, config.ready_timeout, config.poll_interval) <= 0:
-            raise ValueError("agent timeouts must be positive")
+        if not all(
+            math.isfinite(value) and value > 0
+            for value in (
+                config.command_timeout,
+                config.ready_timeout,
+                config.poll_interval,
+            )
+        ):
+            raise ValueError("agent timeouts must be finite and positive")
         return config
 
 
@@ -168,7 +191,7 @@ class Vmrun:
     def __init__(self, config: Config):
         self.config = config
 
-    def _call(self, *arguments: str) -> str:
+    def _call(self, *arguments: str, timeout: float | None = None) -> str:
         command = [str(self.config.vmrun_path), "-T", "ws"]
         if self.config.encryption_password:
             command.extend(["-vp", self.config.encryption_password])
@@ -180,7 +203,9 @@ class Vmrun:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=self.config.command_timeout,
+                timeout=min(self.config.command_timeout, timeout)
+                if timeout is not None
+                else self.config.command_timeout,
                 check=False,
                 shell=False,
             )
@@ -194,9 +219,9 @@ class Vmrun:
             raise StepError("VMRUN_FAILED")
         return result.stdout
 
-    def is_running(self) -> bool:
+    def is_running(self, *, timeout: float | None = None) -> bool:
         target = os.path.normcase(os.path.normpath(str(self.config.vmx_path)))
-        for line in self._call("list").splitlines():
+        for line in self._call("list", timeout=timeout).splitlines():
             if os.path.normcase(os.path.normpath(line.strip().strip('"'))) == target:
                 return True
         return False
@@ -219,19 +244,6 @@ class Vmrun:
         self._call("start", str(self.config.vmx_path), "nogui")
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(
-        self,
-        request: Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: object,
-        newurl: str,
-    ) -> None:
-        return None
-
-
 class Readiness:
     def __init__(
         self, config: Config, vmrun: Vmrun, vnc_probe: VncClientDrain | None = None
@@ -239,50 +251,88 @@ class Readiness:
         self.config = config
         self.vmrun = vmrun
         self.vnc_probe = vnc_probe or VncClientDrain(config.vnc_port, config.vmx_path)
-        # The configured guest readiness endpoint is private. Do not follow a
-        # redirect or an environment HTTP proxy to a different destination.
-        self._opener = build_opener(ProxyHandler({}), NoRedirect())
 
-    def observe(self) -> dict:
+    def observe(self, *, deadline: float | None = None) -> dict:
+        if remaining(deadline, self.config.command_timeout) <= 0:
+            return self._not_ready()
         try:
-            running = self.vmrun.is_running()
-        except StepError:
-            return {
-                "ok": False,
-                "vm_running": False,
-                "vnc_ready": False,
-                "app_ready": False,
-                "vm_ready": False,
-            }
-        vnc = self._vnc_ready() if running else False
-        app = self._app_ready() if running and vnc else False
+            running = self.vmrun.is_running(
+                timeout=remaining(deadline, self.config.command_timeout)
+            )
+        except StepError as exc:
+            result = self._not_ready()
+            # The health response is unchanged; only reset polling needs the
+            # concrete vmrun failure instead of a generic readiness timeout.
+            if deadline is not None:
+                result["error"] = exc.code
+            return result
+        vnc = running and remaining(deadline, 1) > 0 and self._vnc_ready(deadline)
+        app = vnc and remaining(deadline, 1) > 0 and self._app_ready(deadline)
         return {
             "ok": True,
             "vm_running": running,
-            "vnc_ready": vnc,
-            "app_ready": app,
-            "vm_ready": running and vnc and app,
+            "vnc_ready": bool(vnc),
+            "app_ready": bool(app),
+            "vm_ready": bool(running and vnc and app),
         }
 
-    def _vnc_ready(self) -> bool:
-        return self.vnc_probe.listening()
+    @staticmethod
+    def _not_ready() -> dict:
+        return {
+            "ok": False,
+            "vm_running": False,
+            "vnc_ready": False,
+            "app_ready": False,
+            "vm_ready": False,
+        }
 
-    def _app_ready(self) -> bool:
+    def _vnc_ready(self, deadline: float | None = None) -> bool:
+        if deadline is None:
+            return self.vnc_probe.listening()
+        return self.vnc_probe.listening(deadline=deadline)
+
+    def _app_ready(self, deadline: float | None = None) -> bool:
+        # A socket idle timeout alone is insufficient: a trickling response
+        # can keep read() alive indefinitely. Shut the socket down at the
+        # absolute deadline, including while headers or a body are arriving.
+        deadline = min(deadline or float("inf"), time.monotonic() + 2)
+        budget = remaining(deadline, 2)
+        if budget <= 0:
+            return False
+        target = urlsplit(self.config.ready_url)
+        connection = http.client.HTTPConnection(
+            target.hostname, target.port, timeout=budget
+        )
+        timer: threading.Timer | None = None
         try:
-            request = Request(
-                self.config.ready_url,
-                method="GET",
-                headers={"Accept": "application/json"},
+            connection.connect()
+            active_socket = connection.sock
+            if active_socket is None:
+                return False
+
+            def abort() -> None:
+                try:
+                    active_socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining(deadline, 2), abort)
+            timer.daemon = True
+            timer.start()
+            connection.request(
+                "GET", target.path or "/", headers={"Accept": "application/json"}
             )
-            with self._opener.open(request, timeout=2) as response:
-                if response.status != 200:
-                    return False
-                return json.loads(response.read(512)).get("ready") is True
-        except HTTPError as exc:
-            exc.close()
+            response = connection.getresponse()
+            if response.status != 200:
+                return False
+            body = response.read(512)
+            return time.monotonic() < deadline and json.loads(body).get("ready") is True
+        except (OSError, http.client.HTTPException, ValueError, AttributeError):
             return False
-        except (OSError, URLError, ValueError, AttributeError):
-            return False
+        finally:
+            if timer is not None:
+                timer.cancel()
+            connection.close()
 
 
 class VncClientDrain:
@@ -292,7 +342,12 @@ class VncClientDrain:
         self.port = port
         self.vmx_path = vmx_path
 
-    def _connections(self) -> list[tuple[str, str, int]] | None:
+    def _connections(
+        self, *, deadline: float | None = None
+    ) -> list[tuple[str, str, int]] | None:
+        budget = remaining(deadline, 5)
+        if budget <= 0:
+            return None
         try:
             result = subprocess.run(
                 ["netstat", "-ano", "-p", "TCP"],
@@ -300,7 +355,7 @@ class VncClientDrain:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=5,
+                timeout=budget,
                 check=False,
                 shell=False,
             )
@@ -325,8 +380,11 @@ class VncClientDrain:
             connections.append((address, state, pid))
         return connections
 
-    def _owner_is_fixed_vmx(self, pid: int) -> bool:
+    def _owner_is_fixed_vmx(self, pid: int, *, deadline: float | None = None) -> bool:
         """Ask Windows to verify the PID without returning its command line."""
+        budget = remaining(deadline, 5)
+        if budget <= 0:
+            return False
         encoded_path = base64.b64encode(str(self.vmx_path).encode("utf-16le")).decode(
             "ascii"
         )
@@ -348,7 +406,7 @@ class VncClientDrain:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=5,
+                timeout=budget,
                 check=False,
                 shell=False,
             )
@@ -356,7 +414,9 @@ class VncClientDrain:
             return False
         return result.returncode == 0 and result.stdout.strip() == "1"
 
-    def _owned_listener(self, connections: list[tuple[str, str, int]]) -> bool:
+    def _owned_listener(
+        self, connections: list[tuple[str, str, int]], *, deadline: float | None = None
+    ) -> bool:
         listeners = [
             (address, pid)
             for address, state, pid in connections
@@ -369,22 +429,45 @@ class VncClientDrain:
             pid != listener_pid for _, state, pid in connections if state != "TIME_WAIT"
         ):
             return False
-        return self._owner_is_fixed_vmx(listener_pid)
+        if deadline is None:
+            return self._owner_is_fixed_vmx(listener_pid)
+        return self._owner_is_fixed_vmx(listener_pid, deadline=deadline)
 
-    def listening(self) -> bool:
-        connections = self._connections()
-        return connections is not None and self._owned_listener(connections)
+    def listening(self, *, deadline: float | None = None) -> bool:
+        connections = self._connections(deadline=deadline)
+        return connections is not None and self._owned_listener(
+            connections, deadline=deadline
+        )
 
-    def drained(self) -> bool:
+    def lease_blocker(self, *, deadline: float | None = None) -> str | None:
+        """Inspect one TCP snapshot for an owned listener without live clients."""
+        connections = self._connections(deadline=deadline)
+        if connections is None:
+            return "READY_TIMEOUT"
+        if any(state not in {"LISTENING", "TIME_WAIT"} for _, state, _ in connections):
+            return "VNC_CLIENTS_ACTIVE"
+        if not self._owned_listener(connections, deadline=deadline):
+            return "READY_TIMEOUT"
+        return None
+
+    def ready_for_lease(self, *, deadline: float | None = None) -> bool:
+        return self.lease_blocker(deadline=deadline) is None
+
+    def preflight_blocker(self) -> str | None:
+        """Allow a stopped VM, but distinguish clients and probe/owner failures."""
         connections = self._connections()
         if connections is None:
-            return False
+            return "VNC_PROBE_UNAVAILABLE"
         if any(state not in {"LISTENING", "TIME_WAIT"} for _, state, _ in connections):
-            return False
-        if any(state == "LISTENING" for _, state, _ in connections):
-            return self._owned_listener(connections)
-        # No listener and no live client is expected when the fixed VM is off.
-        return True
+            return "VNC_CLIENTS_ACTIVE"
+        if any(
+            state == "LISTENING" for _, state, _ in connections
+        ) and not self._owned_listener(connections):
+            return "VNC_OWNER_UNVERIFIED"
+        return None
+
+    def drained(self) -> bool:
+        return self.preflight_blocker() is None
 
 
 class Journal:
@@ -443,8 +526,8 @@ class Journal:
     def close(self) -> None:
         self._lock_file.close()
 
-    def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=5)
+    def _connect(self, *, timeout: float = 5) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=timeout)
         db.row_factory = sqlite3.Row
         return db
 
@@ -495,11 +578,24 @@ class Journal:
         status: str,
         ready: bool = False,
         error: str | None = None,
+        *,
+        db_timeout: float = 5,
     ) -> None:
-        with self._lock, closing(self._connect()) as db, db:
+        with self._lock, closing(self._connect(timeout=db_timeout)) as db, db:
             db.execute(
                 "UPDATE operations SET status=?,ready=?,error=?,updated_at=? WHERE operation_id=?",
                 (status, int(ready), error, self._now(), operation_id),
+            )
+
+    def recover_orphans(self) -> None:
+        # Called only after the current agent has no worker. This is a journal
+        # repair, never a second VM reset for the same operation ID.
+        with self._lock, closing(self._connect(timeout=0.25)) as db, db:
+            db.execute(
+                """UPDATE operations SET status='FAILED', ready=0,
+                error='JOURNAL_WRITE_FAILED', updated_at=?
+                WHERE status IN ('PENDING','RUNNING')""",
+                (self._now(),),
             )
 
 
@@ -520,6 +616,7 @@ class Agent:
         self._close_lock = threading.Lock()
         self._stopping = threading.Event()
         self._workers: set[threading.Thread] = set()
+        self._journal_fault = threading.Event()
         self._closed = False
 
     def close(self) -> None:
@@ -560,7 +657,13 @@ class Agent:
                 raise AgentError(
                     503, "AGENT_STOPPING", "호스트 에이전트가 종료 중입니다."
                 )
-            result, created = self.journal.create_or_get(operation_id)
+            self._recover_journal()
+            try:
+                result, created = self.journal.create_or_get(operation_id)
+            except sqlite3.Error as exc:
+                raise AgentError(
+                    503, "JOURNAL_UNAVAILABLE", "작업 기록을 읽을 수 없습니다."
+                ) from exc
             if created:
                 worker = threading.Thread(
                     target=self._reset_worker, args=(operation_id,), daemon=True
@@ -570,7 +673,7 @@ class Agent:
                     worker.start()
                 except RuntimeError:
                     self._workers.discard(worker)
-                    self.journal.set_status(
+                    self._persist_terminal(
                         operation_id, "FAILED", error="WORKER_UNAVAILABLE"
                     )
                     raise AgentError(
@@ -582,12 +685,50 @@ class Agent:
         if self._stopping.is_set():
             raise StepError("AGENT_STOPPED")
 
+    def _recover_journal(self) -> None:
+        if not self._journal_fault.is_set():
+            return
+        if self._workers:
+            raise AgentError(503, "JOURNAL_UNAVAILABLE", "작업 기록을 복구 중입니다.")
+        try:
+            self.journal.recover_orphans()
+        except sqlite3.Error as exc:
+            raise AgentError(
+                503, "JOURNAL_UNAVAILABLE", "작업 기록을 복구할 수 없습니다."
+            ) from exc
+        self._journal_fault.clear()
+
+    def _persist_terminal(
+        self,
+        operation_id: str,
+        status: str,
+        *,
+        ready: bool = False,
+        error: str | None = None,
+    ) -> None:
+        # Retry only the final journal write. VM commands must never be replayed
+        # because a database lock prevented recording their result.
+        for attempt in range(TERMINAL_WRITE_ATTEMPTS):
+            try:
+                self.journal.set_status(
+                    operation_id, status, ready=ready, error=error, db_timeout=0.25
+                )
+                return
+            except sqlite3.Error:
+                if attempt + 1 < TERMINAL_WRITE_ATTEMPTS:
+                    time.sleep(0.05)
+        self._journal_fault.set()
+
     def _reset_worker(self, operation_id: str) -> None:
+        terminal_status = "FAILED"
+        terminal_error: str | None = "RESET_FAILED"
+        terminal_ready = False
         try:
             self.journal.set_status(operation_id, "RUNNING")
             self._ensure_active()
-            if not self.drain.drained():
-                raise StepError("VNC_CLIENTS_ACTIVE")
+            preflight_error = self.drain.preflight_blocker()
+            if preflight_error is not None:
+                raise StepError(preflight_error)
             self._ensure_active()
             running = self.vmrun.is_running()
             self._ensure_active()
@@ -607,26 +748,58 @@ class Agent:
             last_error = "READY_TIMEOUT"
             while time.monotonic() < deadline:
                 self._ensure_active()
-                if self.readiness.observe()["vm_ready"]:
+                observation = self.readiness.observe(deadline=deadline)
+                if observation.get("error"):
+                    last_error = observation["error"]
+                elif observation.get("ok"):
+                    last_error = "READY_TIMEOUT"
+                if time.monotonic() >= deadline:
+                    break
+                if observation["vm_ready"]:
                     self._ensure_active()
-                    if self.drain.drained():
+                    lease_error = self.drain.lease_blocker(deadline=deadline)
+                    if lease_error is None:
                         self._ensure_active()
-                        self.journal.set_status(operation_id, "SUCCEEDED", ready=True)
-                        return
-                    last_error = "VNC_CLIENTS_ACTIVE"
-                self._stopping.wait(self.config.poll_interval)
+                        if time.monotonic() < deadline:
+                            terminal_status = "SUCCEEDED"
+                            terminal_error = None
+                            terminal_ready = True
+                            return
+                    last_error = lease_error or "READY_TIMEOUT"
+                self._stopping.wait(remaining(deadline, self.config.poll_interval))
             self._ensure_active()
             raise StepError(last_error)
         except StepError as exc:
-            self.journal.set_status(operation_id, "FAILED", error=exc.code)
+            terminal_error = exc.code
+        except sqlite3.Error:
+            terminal_error = "JOURNAL_UNAVAILABLE"
         except Exception:  # noqa: BLE001 - fail closed without exposing vmrun details
-            self.journal.set_status(operation_id, "FAILED", error="RESET_FAILED")
+            terminal_error = "RESET_FAILED"
         finally:
-            with self._lifecycle_lock:
-                self._workers.discard(threading.current_thread())
+            if terminal_ready and time.monotonic() >= deadline:
+                terminal_status = "FAILED"
+                terminal_error = "READY_TIMEOUT"
+                terminal_ready = False
+            try:
+                self._persist_terminal(
+                    operation_id,
+                    terminal_status,
+                    ready=terminal_ready,
+                    error=terminal_error,
+                )
+            finally:
+                with self._lifecycle_lock:
+                    self._workers.discard(threading.current_thread())
 
     def operation(self, operation_id: str) -> dict:
-        result = self.journal.get(operation_id)
+        with self._lifecycle_lock:
+            self._recover_journal()
+            try:
+                result = self.journal.get(operation_id)
+            except sqlite3.Error as exc:
+                raise AgentError(
+                    503, "JOURNAL_UNAVAILABLE", "작업 기록을 읽을 수 없습니다."
+                ) from exc
         if result is None:
             raise AgentError(404, "OPERATION_NOT_FOUND", "작업을 찾을 수 없습니다.")
         return result
@@ -671,9 +844,15 @@ def make_server(address: tuple[str, int], agent: Agent) -> ThreadingHTTPServer:
                     result, status = agent.reset(body["operation_id"])
                     self._json(status, result)
                     return
-                match = OPERATION_PATH.fullmatch(path)
-                if method == "GET" and match:
-                    self._json(200, agent.operation(match.group(1)))
+                if method == "GET" and path.startswith("/internal/operations/"):
+                    operation_id = path.removeprefix("/internal/operations/")
+                    if not OPERATION_ID.fullmatch(operation_id):
+                        raise AgentError(
+                            400,
+                            "INVALID_OPERATION_ID",
+                            "operation_id 형식이 올바르지 않습니다.",
+                        )
+                    self._json(200, agent.operation(operation_id))
                     return
                 raise AgentError(404, "NOT_FOUND", "요청한 경로를 찾을 수 없습니다.")
             except AgentError as exc:
@@ -717,7 +896,11 @@ def make_server(address: tuple[str, int], agent: Agent) -> ThreadingHTTPServer:
                 raise AgentError(
                     400, "INVALID_REQUEST", "요청 길이가 올바르지 않습니다."
                 ) from exc
-            if length < 1 or length > 2048:
+            if length < 1:
+                raise AgentError(
+                    400, "INVALID_REQUEST", "요청 본문 크기가 올바르지 않습니다."
+                )
+            if length > 2048:
                 raise AgentError(
                     413, "INVALID_REQUEST", "요청 본문 크기가 올바르지 않습니다."
                 )

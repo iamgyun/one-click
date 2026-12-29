@@ -165,7 +165,9 @@ UI는 `message` 문구 대신 HTTP 상태와 `error.code`로 분기합니다.
 | POST | `/internal/vm/reset` | 본문 `{"operation_id":"reset_0001"}`. 새 ID는 202, 같은 ID는 기존 작업을 200으로 반환 |
 | GET | `/internal/operations/{operation_id}` | 200: 작업의 `operation_id`, `status`, `ready`, 실패 시 `error` |
 
-작업 ID는 `[A-Za-z0-9_-]{8,128}`이며, `PENDING`·`RUNNING`·`SUCCEEDED`·`FAILED` 중 하나입니다. 같은 ID 재요청은 재실행하지 않고 저장된 상태를 반환합니다. 다른 ID가 진행 중이면 409 `RESET_BUSY`, 없는 ID 조회는 404 `OPERATION_NOT_FOUND`입니다. 잘못된 ID/본문은 400 `INVALID_OPERATION_ID`/`INVALID_REQUEST`, 인증 누락·오류는 401 `UNAUTHORIZED`입니다. `vmrun` 실패·타임아웃, VNC 클라이언트 잔존, 준비 시간 초과는 작업을 `FAILED`로 기록하고 고정된 오류 코드(`VMRUN_FAILED`, `VMRUN_TIMEOUT`, `VNC_CLIENTS_ACTIVE`, `READY_TIMEOUT` 등)로 백엔드가 식별할 수 있게 합니다. VM 전원·고정 VM 소유 VNC 리스너·게스트 앱의 준비 응답이 모두 확인된 경우에만 `SUCCEEDED`와 `ready: true`를 반환합니다.
+작업 ID는 `[A-Za-z0-9_-]{8,128}`이며, `PENDING`·`RUNNING`·`SUCCEEDED`·`FAILED` 중 하나입니다. 같은 ID 재요청은 재실행하지 않고 저장된 상태를 반환합니다. 다른 ID가 진행 중이면 409 `RESET_BUSY`, 형식은 맞지만 없는 ID 조회는 404 `OPERATION_NOT_FOUND`입니다. POST 본문의 ID와 GET 경로의 ID가 형식에 맞지 않으면 모두 400 `INVALID_OPERATION_ID`입니다. POST JSON 본문은 1~2,048바이트여야 합니다. 빈 본문·잘못된 JSON은 400 `INVALID_REQUEST`, 2,048바이트 초과는 413 `INVALID_REQUEST`입니다. 인증 누락·오류는 401 `UNAUTHORIZED`입니다. `vmrun` 실패·타임아웃, VNC 클라이언트 잔존, 준비 시간 초과는 작업을 `FAILED`로 기록하고 고정된 오류 코드(`VMRUN_FAILED`, `VMRUN_TIMEOUT`, `VNC_CLIENTS_ACTIVE`, `READY_TIMEOUT` 등)로 백엔드가 식별할 수 있게 합니다. 초기화 전 VNC 검사에서는 실제 활성 연결을 `VNC_CLIENTS_ACTIVE`, TCP 상태 조회 실패를 `VNC_PROBE_UNAVAILABLE`, 리스너가 고정 VM 소유임을 증명하지 못한 경우를 `VNC_OWNER_UNVERIFIED`로 구분합니다. VM 전원·고정 VM 소유 VNC 리스너·게스트 앱의 준비 응답이 모두 확인된 경우에만 `SUCCEEDED`와 `ready: true`를 반환합니다.
+
+최종 작업 상태를 SQLite에 저장하지 못하면 VM 복원을 반복하지 않고 저장만 제한적으로 재시도합니다. DB가 계속 사용 불가이면 초기화·작업 조회는 503 `JOURNAL_UNAVAILABLE`을 반환합니다. DB가 복구되고 워커가 없을 때 다음 요청에서 작업자 없이 남은 `PENDING`·`RUNNING`을 `FAILED`/`JOURNAL_WRITE_FAILED`로 정리합니다. 초기 `RUNNING` 저장에 실패했지만 최종 상태 저장이 가능하면 해당 작업은 `FAILED`/`JOURNAL_UNAVAILABLE`로 조회됩니다. 에이전트를 재시작해 복구한 작업은 `FAILED`/`AGENT_RESTARTED`입니다.
 
 VMX 경로·스냅샷·명령·준비 확인 URL은 호스트 환경에서 고정하며 요청 본문에서 받지 않습니다. 에이전트의 실패 응답과 작업 상태는 브라우저용 사용권 상태를 자동으로 바꾸지 않습니다. #7 백엔드 수명 관리가 작업을 조회하고 VM을 `READY`/`ACTIVE`로 전환해야 합니다.
 

@@ -59,6 +59,24 @@ try {
     if ([Math]::Abs(($logStart - $start).TotalSeconds) -gt 30 -or $log.LastWriteTimeUtc -lt $logStart) {
         throw 'VMware log does not match this process start.'
     }
+
+    # A log in the VM's directory is not enough: multiple VMX files can share it.
+    # VMware records the selected config file near the start of each process log.
+    # Without an exact match, ownership cannot be established from this fallback.
+    $configLine = '^\d{4}-\d{2}-\d{2}T[^ ]+ -INFO vmware-vmx\.exe ' +
+        [regex]::Escape([string]$ProcessId) + ' \[[^\]]+\] Config file: (.+)$'
+    $configPaths = @()
+    foreach ($line in (Get-Content -LiteralPath $logPath -TotalCount 4096 -ErrorAction Stop)) {
+        if ($line -match $configLine) {
+            $configPaths += $Matches[1]
+        }
+    }
+    if ($configPaths.Count -ne 1) { throw 'VMware log does not identify one config file.' }
+    $loggedConfig = [IO.Path]::GetFullPath($configPaths[0])
+    if (-not [string]::Equals(
+        $loggedConfig, [IO.Path]::GetFullPath($target),
+        [StringComparison]::OrdinalIgnoreCase
+    )) { throw 'VMware log config file does not match the target.' }
     '1'
 } catch {
     '0'

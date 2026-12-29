@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,7 @@ class FakeVmrun:
         self.snapshot_running = False
         self.calls: list[str] = []
 
-    def is_running(self) -> bool:
+    def is_running(self, *, timeout: float | None = None) -> bool:
         self.calls.append("list")
         return self.running
 
@@ -54,7 +55,7 @@ class FakeReadiness:
         self.vmrun = vmrun
         self.allow_ready = threading.Event()
 
-    def observe(self) -> dict:
+    def observe(self, *, deadline: float | None = None) -> dict:
         ready = self.vmrun.running and self.allow_ready.is_set()
         return {
             "ok": True,
@@ -68,8 +69,21 @@ class FakeReadiness:
 class FakeDrain:
     def __init__(self):
         self.allowed = True
+        self.lease_ready = True
 
     def drained(self) -> bool:
+        return self.allowed
+
+    def preflight_blocker(self) -> str | None:
+        return None if self.allowed else "VNC_CLIENTS_ACTIVE"
+
+    def ready_for_lease(self, *, deadline: float | None = None) -> bool:
+        return self.allowed and self.lease_ready
+
+    def lease_blocker(self, *, deadline: float | None = None) -> str | None:
+        return None if self.ready_for_lease(deadline=deadline) else "READY_TIMEOUT"
+
+    def listening(self, *, deadline: float | None = None) -> bool:
         return self.allowed
 
 
@@ -137,6 +151,13 @@ class AgentTests(unittest.TestCase):
             ("VM_READY_URL", "http://169.254.169.254/ready"),
             ("VM_READY_URL", "http://100.118.246.98/ready"),
             ("VM_READY_URL", "http://192.168.91.131/ready?next=http://public.example"),
+            ("VMRUN_TIMEOUT_SECONDS", "nan"),
+            ("VMRUN_TIMEOUT_SECONDS", "inf"),
+            ("VM_READY_TIMEOUT_SECONDS", "-inf"),
+            ("VM_READY_POLL_SECONDS", "nan"),
+            ("VM_READY_POLL_SECONDS", "0"),
+            ("HOST_AGENT_DB_PATH", "D:state\\host-agent.sqlite3"),
+            ("HOST_AGENT_DB_PATH", "\\state\\host-agent.sqlite3"),
         ):
             with (
                 self.subTest(name=name, value=value),
@@ -153,6 +174,54 @@ class AgentTests(unittest.TestCase):
                 return operation
             time.sleep(0.01)
         self.fail(f"operation did not reach {status}")
+
+    def test_relative_journal_path_keeps_operation_id_across_cwd_change(self) -> None:
+        root = Path(self.temp.name)
+        other_cwd = root / "other-cwd"
+        other_cwd.mkdir()
+        settings = {
+            "VMRUN_PATH": str(self.config.vmrun_path),
+            "VMX_PATH": str(self.config.vmx_path),
+            "HOST_AGENT_TOKEN": self.config.token,
+            "VM_READY_URL": self.config.ready_url,
+            "HOST_AGENT_DB_PATH": "state/host-agent.sqlite3",
+        }
+        original_cwd = Path.cwd()
+        try:
+            with (
+                mock.patch.object(agent_module, "ROOT", root),
+                mock.patch.dict(os.environ, settings, clear=True),
+            ):
+                os.chdir(root)
+                first_config = agent_module.Config.from_env()
+                os.chdir(other_cwd)
+                second_config = agent_module.Config.from_env()
+        finally:
+            os.chdir(original_cwd)
+        self.assertEqual(first_config.db_path, root / "state" / "host-agent.sqlite3")
+        self.assertEqual(second_config.db_path, first_config.db_path)
+
+        vmrun = FakeVmrun()
+        readiness = FakeReadiness(vmrun)
+        readiness.allow_ready.set()
+        drain = FakeDrain()
+        first = agent_module.Agent(first_config, vmrun, readiness, drain)
+        self.addCleanup(first.close)
+        first.reset("reset_cwd_0001")
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if first.operation("reset_cwd_0001")["status"] == "SUCCEEDED":
+                break
+            time.sleep(0.01)
+        else:
+            self.fail("initial operation did not succeed")
+        first.close()
+        second = agent_module.Agent(second_config, vmrun, readiness, drain)
+        self.addCleanup(second.close)
+        duplicate, status = second.reset("reset_cwd_0001")
+        self.assertEqual(status, 200)
+        self.assertEqual(duplicate["status"], "SUCCEEDED")
+        self.assertEqual(vmrun.calls.count("revert"), 1)
 
     def test_reset_is_fixed_target_and_idempotent(self) -> None:
         first, code = self.agent.reset("reset_0001")
@@ -274,6 +343,189 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(failed["error"], "READY_TIMEOUT")
         self.assertFalse(failed["ready"])
 
+    def test_final_lease_listener_must_survive_readiness_check(self) -> None:
+        self.readiness.allow_ready.set()
+        self.drain.lease_ready = False
+        self.agent.config = replace(self.config, ready_timeout=0.08)
+        self.agent.reset("reset_0012")
+        missing = self._wait("reset_0012", "FAILED")
+        self.assertEqual(missing["error"], "READY_TIMEOUT")
+        self.assertFalse(missing["ready"])
+        self.drain.lease_ready = True
+        self.agent.reset("reset_0013")
+        restored = self._wait("reset_0013", "SUCCEEDED")
+        self.assertTrue(restored["ready"])
+
+    def test_slow_observation_and_final_probe_cannot_succeed_past_deadline(
+        self,
+    ) -> None:
+        self.agent.config = replace(self.config, ready_timeout=0.05)
+        self.readiness.allow_ready.set()
+        original_observe = self.readiness.observe
+
+        def slow_observe(*, deadline: float | None = None) -> dict:
+            time.sleep(0.12)
+            return original_observe(deadline=deadline)
+
+        with mock.patch.object(self.readiness, "observe", side_effect=slow_observe):
+            self.agent.reset("reset_0014")
+            failed = self._wait("reset_0014", "FAILED")
+        self.assertEqual(failed["error"], "READY_TIMEOUT")
+
+        def slow_final_probe(*, deadline: float | None = None) -> None:
+            time.sleep(0.12)
+
+        with mock.patch.object(
+            self.drain, "lease_blocker", side_effect=slow_final_probe
+        ):
+            self.agent.reset("reset_0015")
+            failed = self._wait("reset_0015", "FAILED")
+        self.assertEqual(failed["error"], "READY_TIMEOUT")
+
+    def test_repeated_vmrun_probe_errors_keep_their_code(self) -> None:
+        for index, code in enumerate(("VMRUN_FAILED", "VMRUN_TIMEOUT"), start=1):
+            with self.subTest(code=code):
+                self.vmrun.calls.clear()
+                self.vmrun.running = False
+                self.agent.config = replace(self.config, ready_timeout=0.07)
+                self.agent.readiness = agent_module.Readiness(
+                    self.config, self.vmrun, self.drain
+                )
+                original_is_running = self.vmrun.is_running
+
+                def failing_probe(
+                    *,
+                    timeout: float | None = None,
+                    failure_code: str = code,
+                    original_probe=original_is_running,
+                ) -> bool:
+                    if "start" in self.vmrun.calls:
+                        raise agent_module.StepError(failure_code)
+                    return original_probe(timeout=timeout)
+
+                with mock.patch.object(
+                    self.vmrun, "is_running", side_effect=failing_probe
+                ):
+                    operation_id = f"reset_err_{index:04d}"
+                    self.agent.reset(operation_id)
+                    failed = self._wait(operation_id, "FAILED")
+                self.assertEqual(failed["error"], code)
+                self.assertFalse(failed["ready"])
+
+    def test_expired_noop_probe_keeps_prior_vmrun_error(self) -> None:
+        self.agent.config = replace(self.config, ready_timeout=0.06)
+        polls = 0
+
+        def probe(*, deadline: float | None = None) -> dict:
+            nonlocal polls
+            polls += 1
+            if polls == 1:
+                return {"ok": False, "vm_ready": False, "error": "VMRUN_TIMEOUT"}
+            time.sleep(0.08)
+            return {"ok": False, "vm_ready": False}
+
+        with mock.patch.object(self.readiness, "observe", side_effect=probe):
+            self.agent.reset("reset_0020")
+            failed = self._wait("reset_0020", "FAILED")
+        self.assertGreaterEqual(polls, 2)
+        self.assertEqual(failed["error"], "VMRUN_TIMEOUT")
+
+    def test_terminal_journal_write_retries_without_repeating_vm_reset(self) -> None:
+        self.readiness.allow_ready.set()
+        original = self.agent.journal.set_status
+        attempts = 0
+
+        def temporarily_locked(*args: object, **kwargs: object) -> None:
+            nonlocal attempts
+            if args[1] == "SUCCEEDED" and attempts < 2:
+                attempts += 1
+                raise sqlite3.OperationalError("database is locked")
+            original(*args, **kwargs)
+
+        with mock.patch.object(
+            self.agent.journal, "set_status", side_effect=temporarily_locked
+        ):
+            self.agent.reset("reset_0016")
+            done = self._wait("reset_0016", "SUCCEEDED")
+        self.assertEqual(attempts, 2)
+        self.assertTrue(done["ready"])
+        self.assertEqual(self.vmrun.calls.count("revert"), 1)
+
+    def test_permanent_journal_lock_fails_closed_then_repairs_orphan(self) -> None:
+        self.readiness.allow_ready.set()
+        original = self.agent.journal.set_status
+
+        def terminal_locked(*args: object, **kwargs: object) -> None:
+            if args[1] in {"SUCCEEDED", "FAILED"}:
+                raise sqlite3.OperationalError("database is locked")
+            original(*args, **kwargs)
+
+        with mock.patch.object(
+            self.agent.journal, "set_status", side_effect=terminal_locked
+        ):
+            self.agent.reset("reset_0017")
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with self.agent._lifecycle_lock:
+                    if not self.agent._workers:
+                        break
+                time.sleep(0.01)
+            else:
+                self.fail("worker did not finish its bounded journal retries")
+        self.assertEqual(self.vmrun.calls.count("revert"), 1)
+        with mock.patch.object(
+            self.agent.journal,
+            "recover_orphans",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            with self.assertRaises(agent_module.AgentError) as unavailable:
+                self.agent.operation("reset_0017")
+            self.assertEqual(unavailable.exception.status, 503)
+            self.assertEqual(unavailable.exception.code, "JOURNAL_UNAVAILABLE")
+            with self.assertRaises(agent_module.AgentError) as refused:
+                self.agent.reset("reset_0018")
+            self.assertEqual(refused.exception.code, "JOURNAL_UNAVAILABLE")
+        repaired = self.agent.operation("reset_0017")
+        self.assertEqual(repaired["status"], "FAILED")
+        self.assertEqual(repaired["error"], "JOURNAL_WRITE_FAILED")
+        self.assertFalse(repaired["ready"])
+        self.agent.reset("reset_0018")
+        done = self._wait("reset_0018", "SUCCEEDED")
+        self.assertTrue(done["ready"])
+        self.assertEqual(self.vmrun.calls.count("revert"), 2)
+
+    def test_sqlite_read_lock_releases_into_orphan_repair(self) -> None:
+        self.agent.reset("reset_0019")
+        self._wait("reset_0019", "RUNNING")
+        deadline = time.monotonic() + 2
+        while "start" not in self.vmrun.calls and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertIn("start", self.vmrun.calls)
+        reader = sqlite3.connect(self.config.db_path)
+        try:
+            reader.execute("BEGIN")
+            reader.execute("SELECT status FROM operations").fetchall()
+            self.readiness.allow_ready.set()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with self.agent._lifecycle_lock:
+                    if not self.agent._workers:
+                        break
+                time.sleep(0.01)
+            else:
+                self.fail("worker did not stop after SQLite terminal-write retries")
+            with self.assertRaises(agent_module.AgentError) as unavailable:
+                self.agent.operation("reset_0019")
+            self.assertEqual(unavailable.exception.status, 503)
+            self.assertEqual(unavailable.exception.code, "JOURNAL_UNAVAILABLE")
+        finally:
+            reader.rollback()
+            reader.close()
+        repaired = self.agent.operation("reset_0019")
+        self.assertEqual(repaired["status"], "FAILED")
+        self.assertEqual(repaired["error"], "JOURNAL_WRITE_FAILED")
+        self.assertEqual(self.vmrun.calls.count("revert"), 1)
+
     def test_powered_on_snapshot_skips_vmrun_start(self) -> None:
         self.vmrun.running = True
         self.vmrun.snapshot_running = True
@@ -292,6 +544,67 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(failed["error"], "VNC_CLIENTS_ACTIVE")
         self.assertEqual(self.vmrun.calls, [])
 
+    def test_preflight_vnc_errors_are_specific_and_fail_closed(self) -> None:
+        for index, code in enumerate(
+            ("VNC_CLIENTS_ACTIVE", "VNC_PROBE_UNAVAILABLE", "VNC_OWNER_UNVERIFIED"),
+            start=1,
+        ):
+            with (
+                self.subTest(code=code),
+                mock.patch.object(self.drain, "preflight_blocker", return_value=code),
+            ):
+                operation_id = f"reset_vnc_{index:04d}"
+                self.agent.reset(operation_id)
+                failed = self._wait(operation_id, "FAILED")
+                self.assertEqual(failed["error"], code)
+                self.assertFalse(failed["ready"])
+                self.assertEqual(self.vmrun.calls, [])
+
+    def test_later_app_unready_replaces_earlier_client_blocker(self) -> None:
+        self.agent.config = replace(self.config, ready_timeout=0.08)
+        self.readiness.allow_ready.set()
+        calls = 0
+
+        def first_client_then_app_unready(*, deadline: float | None = None) -> str:
+            nonlocal calls
+            calls += 1
+            self.readiness.allow_ready.clear()
+            return "VNC_CLIENTS_ACTIVE"
+
+        with mock.patch.object(
+            self.drain, "lease_blocker", side_effect=first_client_then_app_unready
+        ):
+            self.agent.reset("reset_vnc_0004")
+            failed = self._wait("reset_vnc_0004", "FAILED")
+        self.assertEqual(calls, 1)
+        self.assertEqual(failed["error"], "READY_TIMEOUT")
+
+    def test_vnc_preflight_probe_classifies_client_probe_and_owner(self) -> None:
+        probe = agent_module.VncClientDrain(5901, self.config.vmx_path)
+        listener = "TCP    127.0.0.1:5901    0.0.0.0:0    LISTENING    1234\n"
+        active = listener + (
+            "TCP    127.0.0.1:5901    127.0.0.1:40000    ESTABLISHED    1234\n"
+        )
+        cases = (
+            (active, 0, True, "VNC_CLIENTS_ACTIVE"),
+            (listener, 1, True, "VNC_PROBE_UNAVAILABLE"),
+            (listener, 0, False, "VNC_OWNER_UNVERIFIED"),
+            ("", 0, True, None),
+        )
+        for output, returncode, owner, expected in cases:
+            with (
+                self.subTest(expected=expected),
+                mock.patch.object(
+                    agent_module.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        [], returncode, stdout=output
+                    ),
+                ),
+                mock.patch.object(probe, "_owner_is_fixed_vmx", return_value=owner),
+            ):
+                self.assertEqual(probe.preflight_blocker(), expected)
+
     def test_netstat_probe_detects_active_client(self) -> None:
         probe = agent_module.VncClientDrain(5901, self.config.vmx_path)
         output = (
@@ -308,7 +621,26 @@ class AgentTests(unittest.TestCase):
         ):
             self.assertTrue(probe.listening())
             self.assertFalse(probe.drained())
+            self.assertFalse(probe.ready_for_lease())
+            self.assertEqual(probe.lease_blocker(), "VNC_CLIENTS_ACTIVE")
         owner.assert_called_once_with(1234)
+
+    def test_final_vnc_probe_uses_one_snapshot_and_requires_listener(self) -> None:
+        probe = agent_module.VncClientDrain(5901, self.config.vmx_path)
+        listener = "TCP    127.0.0.1:5901    0.0.0.0:0    LISTENING    1234\n"
+        stale = "TCP    127.0.0.1:5901    127.0.0.1:40000    TIME_WAIT    0\n"
+        for output, expected in ((listener, True), (stale, False), ("", False)):
+            with (
+                self.subTest(output=output),
+                mock.patch.object(
+                    agent_module.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess([], 0, stdout=output),
+                ) as run,
+                mock.patch.object(probe, "_owner_is_fixed_vmx", return_value=True),
+            ):
+                self.assertIs(probe.ready_for_lease(), expected)
+                run.assert_called_once()
 
     def test_vnc_probe_rejects_wrong_listener_and_owner(self) -> None:
         probe = agent_module.VncClientDrain(5901, self.config.vmx_path)
@@ -438,10 +770,13 @@ function Invoke-Owner([string]$Path) {
     & $env:ONECLICK_OWNER_TEST_SCRIPT -ProcessId 4242 -VmxPathBase64 $encoded
 }
 Set-Content -LiteralPath $log -Value '2026-01-01T00:00:01.000Z -INFO vmware-vmx.exe 4242 [ws@4413 threadName="vmx"] Log for VMware Workstation pid=4242 version=25.0.1 build=1 option=Release'
+Add-Content -LiteralPath $log -Value ('2026-01-01T00:00:01.000Z -INFO vmware-vmx.exe 4242 [ws@4413 threadName="vmx"] Config file: ' + $target)
 "valid=$(Invoke-Owner $target)"
 Set-Content -LiteralPath $log -Value '2026-01-01T00:02:00.000Z -INFO vmware-vmx.exe 4242 [ws@4413 threadName="vmx"] Log for VMware Workstation pid=4242 version=25.0.1 build=1 option=Release'
+Add-Content -LiteralPath $log -Value ('2026-01-01T00:02:00.000Z -INFO vmware-vmx.exe 4242 [ws@4413 threadName="vmx"] Config file: ' + $target)
 "stale=$(Invoke-Owner $target)"
 Set-Content -LiteralPath $log -Value '2026-01-01T00:00:01.000Z -INFO vmware-vmx.exe 4243 [ws@4413 threadName="vmx"] Log for VMware Workstation pid=4243 version=25.0.1 build=1 option=Release'
+Add-Content -LiteralPath $log -Value ('2026-01-01T00:00:01.000Z -INFO vmware-vmx.exe 4243 [ws@4413 threadName="vmx"] Config file: ' + $target)
 "wrong_pid=$(Invoke-Owner $target)"
 "other_vmx=$(Invoke-Owner $other)"
 """
@@ -525,6 +860,83 @@ Set-Content -LiteralPath $log -Value '2026-01-01T00:00:01.000Z -INFO vmware-vmx.
         self.assertFalse(readiness._app_ready())
         self.assertEqual(destination_hits, [])
 
+    def test_interrupted_chunked_read_is_retried_until_guest_is_ready(self) -> None:
+        hits = 0
+
+        class FlakyReady(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                nonlocal hits
+                hits += 1
+                self.send_response(200)
+                if hits == 1:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b'20\r\n{"ready":')
+                    self.wfile.flush()
+                    self.close_connection = True
+                else:
+                    body = b'{"ready":true}'
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FlakyReady)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        config = replace(
+            self.config, ready_url=f"http://127.0.0.1:{server.server_address[1]}/ready"
+        )
+        self.agent.readiness = agent_module.Readiness(config, self.vmrun, self.drain)
+        self.agent.reset("reset_http_001")
+        done = self._wait("reset_http_001", "SUCCEEDED")
+        self.assertTrue(done["ready"])
+        self.assertGreaterEqual(hits, 2)
+
+    def test_trickling_ready_response_stops_at_absolute_deadline(self) -> None:
+        class TricklingReady(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                try:
+                    for byte in b'{"ready":true}':
+                        self.wfile.write(b"1\r\n" + bytes([byte]) + b"\r\n")
+                        self.wfile.flush()
+                        time.sleep(0.08)
+                    self.wfile.write(b"0\r\n\r\n")
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), TricklingReady)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        config = replace(
+            self.config,
+            ready_url=f"http://127.0.0.1:{server.server_address[1]}/ready",
+            ready_timeout=0.18,
+        )
+        self.agent.config = config
+        self.agent.readiness = agent_module.Readiness(config, self.vmrun, self.drain)
+        started = time.monotonic()
+        self.agent.reset("reset_http_002")
+        failed = self._wait("reset_http_002", "FAILED")
+        elapsed = time.monotonic() - started
+        self.assertEqual(failed["error"], "READY_TIMEOUT")
+        self.assertFalse(failed["ready"])
+        self.assertLess(elapsed, 0.7)
+
     def test_http_requires_bearer_and_rejects_request_targets(self) -> None:
         server = agent_module.make_server(("127.0.0.1", 0), self.agent)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -556,6 +968,17 @@ Set-Content -LiteralPath $log -Value '2026-01-01T00:00:01.000Z -INFO vmware-vmx.
         status, health = request("GET", "/internal/health")
         self.assertEqual(status, 200)
         self.assertFalse(health["vm_ready"])
+        status, error = request("GET", "/internal/operations/tiny")
+        self.assertEqual(status, 400)
+        self.assertEqual(error["error"]["code"], "INVALID_OPERATION_ID")
+        status, error = request("POST", "/internal/vm/reset")
+        self.assertEqual(status, 400)
+        self.assertEqual(error["error"]["code"], "INVALID_REQUEST")
+        status, error = request(
+            "POST", "/internal/vm/reset", {"operation_id": "x" * 2050}
+        )
+        self.assertEqual(status, 413)
+        self.assertEqual(error["error"]["code"], "INVALID_REQUEST")
         status, error = request(
             "POST",
             "/internal/vm/reset",
