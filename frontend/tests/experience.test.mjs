@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { attachDesktop, fitDesktop } from '../src/experience/desktopClient.js';
 import { desktopUrl, fetchResult, fetchSession, request } from '../src/experience/sessionApi.js';
 import { canStart, experiencePhase, remainingSeconds } from '../src/experience/sessionState.js';
 import {
@@ -80,13 +81,152 @@ test('Korean and English provide state labels, next steps and touch instructions
     const copy = translations[lang].experience;
     for (const phase of ['serviceChecking', 'serviceUnavailable', 'waiting', 'available', 'busy', 'starting',
       'preparing', 'connecting', 'reconnecting', 'active', 'ending', 'expired', 'resetting',
-      'vmError', 'resultSaved', 'resultInterrupted', 'resultResetFailed']) {
+      'vmError', 'resultSaved', 'resultInterrupted', 'resultResetFailed', 'replaced', 'preparationFailed']) {
       assert.match(copy[phase], /\S/, `${lang}.${phase}`);
       assert.match(copy.help[phase], /\S/, `${lang}.help.${phase}`);
     }
     assert.match(copy.touch, touch);
     assert.match(copy.practiceOnly, /\S/);
+    assert.match(copy.reconnectHere, /\S/);
   }
+});
+
+test('the 1024×768 desktop fits a 1280×720 window and adapts to toolbar and resolution changes', t => {
+  const canvas = { width: 1024, height: 768 };
+  const toolbar = { offsetHeight: 52 };
+  const stage = {
+    style: {}, clientTop: 1, clientLeft: 1,
+    querySelector: () => toolbar,
+    getBoundingClientRect: () => ({ top: -100, bottom: 604 }),
+    scrollIntoView: t.mock.fn(),
+  };
+  const screen = { parentElement: stage, querySelector: () => canvas, style: {} };
+  let resize, toolbarResize, frame;
+  const disconnect = t.mock.fn();
+  globalThis.window = Object.assign(new EventTarget(), {
+    innerWidth: 1280, innerHeight: 720,
+    requestAnimationFrame(callback) { frame = callback; return 1; },
+    cancelAnimationFrame() { frame = null; },
+  });
+  globalThis.ResizeObserver = class {
+    constructor(callback) { toolbarResize = callback; }
+    observe(target) { assert.equal(target, toolbar); }
+    disconnect = disconnect;
+  };
+  globalThis.MutationObserver = class {
+    constructor(callback) { resize = callback; }
+    observe(target, options) {
+      assert.equal(target, canvas);
+      assert.deepEqual(options.attributeFilter, ['width', 'height']);
+    }
+    disconnect = disconnect;
+  };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.MutationObserver;
+    delete globalThis.ResizeObserver;
+  });
+
+  const stop = fitDesktop(screen);
+  assert.equal(stage.style.maxWidth, '868px');
+  assert.deepEqual(screen.style, { aspectRatio: '1024 / 768', minHeight: '0' });
+  assert.equal(stage.scrollIntoView.mock.callCount(), 1);
+  stage.getBoundingClientRect = () => ({ top: 8, bottom: 712 });
+  toolbar.offsetHeight = 70;
+  toolbarResize();
+  frame();
+  assert.equal(stage.style.maxWidth, '844px');
+  window.innerHeight = 600;
+  window.dispatchEvent(new Event('resize'));
+  stage.getBoundingClientRect = () => ({ top: 8, bottom: 592 });
+  frame();
+  assert.equal(stage.style.maxWidth, '684px');
+  assert.equal(stage.scrollIntoView.mock.callCount(), 1);
+  canvas.height = 0;
+  resize();
+  frame();
+  assert.equal(screen.style.aspectRatio, '1024 / 768');
+  Object.assign(canvas, { width: 1280, height: 720 });
+  resize();
+  frame();
+  assert.equal(screen.style.aspectRatio, '1280 / 720');
+  assert.equal(stage.style.maxWidth, '912px');
+  resize();
+  stop();
+  window.dispatchEvent(new Event('resize'));
+  assert.equal(frame, null);
+  assert.equal(disconnect.mock.callCount(), 2);
+  assert.equal(stage.style.maxWidth, '');
+  assert.deepEqual(screen.style, { aspectRatio: '', minHeight: '' });
+});
+
+function mockDesktop(t) {
+  const original = globalThis.WebSocket;
+  let socket;
+  let client;
+  globalThis.WebSocket = class extends EventTarget {
+    static CLOSING = 2;
+    readyState = 0;
+    constructor(url, protocols) {
+      super();
+      assert.deepEqual(protocols, ['binary']);
+      socket = this;
+    }
+    close(code = 1000) {
+      this.readyState = 3;
+      this.dispatchEvent(Object.assign(new Event('close'), { code }));
+    }
+  };
+  t.after(() => { globalThis.WebSocket = original; });
+
+  class RFB extends EventTarget {
+    constructor(target, channel) {
+      super();
+      client = this;
+      assert.equal(channel, socket);
+      // Like noVNC, only expose the clean flag on disconnect.
+      channel.addEventListener('close', () => this.disconnect());
+    }
+    disconnect() {
+      this.dispatchEvent(new CustomEvent('disconnect', { detail: { clean: false } }));
+    }
+  }
+  const statuses = [];
+  return {
+    start: (Client = RFB) => attachDesktop(Client, {}, 'wss://example.test/', {}, status => statuses.push(status)),
+    get socket() { return socket; },
+    get client() { return client; },
+    statuses,
+  };
+}
+
+test('only native 4001 stops retries, including before the RFB handshake completes', t => {
+  const desktop = mockDesktop(t);
+  desktop.start();
+  desktop.socket.close(4001);
+  desktop.start();
+  desktop.client.dispatchEvent(new Event('connect'));
+  desktop.socket.close(4001);
+  for (const code of [1000, 1006]) {
+    desktop.start();
+    desktop.socket.close(code);
+  }
+  assert.deepEqual(desktop.statuses, ['replaced', 'connected', 'replaced', 'disconnected', 'disconnected']);
+});
+
+test('desktop cleanup ignores late events and closes sockets after failed initialization', t => {
+  const desktop = mockDesktop(t);
+  const stop = desktop.start();
+  const previous = desktop.socket;
+  stop();
+  assert.equal(previous.readyState, 3);
+  desktop.start();
+  previous.close(4001);
+  desktop.client.dispatchEvent(new Event('securityfailure'));
+  assert.deepEqual(desktop.statuses, ['authFailed']);
+  assert.equal(desktop.socket.readyState, 3);
+  assert.throws(() => desktop.start(class { constructor() { throw new Error('RFB failed'); } }), /RFB failed/);
+  assert.equal(desktop.socket.readyState, 3);
 });
 
 test('desktop URLs accept exactly one current lease without URLSearchParams.size', t => {

@@ -1,16 +1,19 @@
 import { useEffect, useRef } from 'react';
+import { attachDesktop } from './desktopClient.js';
+import { createDesktopHeartbeat } from './desktopHeartbeat.js';
 import { desktopUrl, request } from './sessionApi.js';
 
 const RETRY_DELAYS = [750, 1500, 3000];
 
-export default function Desktop({ leaseId, csrfToken, onConnection }) {
+export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }) {
   const targetRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
-    let rfb;
+    let stopClient;
     let reconnectTimer;
     let attempts = 0;
+    const heartbeat = createDesktopHeartbeat({ leaseId, csrfToken });
     onConnection('connecting');
 
     function scheduleReconnect() {
@@ -44,30 +47,23 @@ export default function Desktop({ leaseId, csrfToken, onConnection }) {
           return;
         }
 
-        const client = new RFB(targetRef.current, url, {
-          credentials: access.vnc_credentials,
-          shared: false,
+        stopClient = attachDesktop(RFB, targetRef.current, url, access.vnc_credentials, status => {
+          if (cancelled) return;
+          if (status !== 'connected') heartbeat.disconnected();
+          if (status === 'replaced') {
+            cancelled = true;
+            window.clearTimeout(reconnectTimer);
+            onReplaced(leaseId);
+          } else if (status === 'disconnected') {
+            scheduleReconnect();
+          } else {
+            if (status === 'connected') {
+              attempts = 0;
+              heartbeat.connected();
+            }
+            onConnection(status);
+          }
         });
-        rfb = client;
-        client.scaleViewport = true;
-        client.addEventListener('connect', () => {
-          if (cancelled || rfb !== client) return;
-          attempts = 0;
-          onConnection('connected');
-        });
-        client.addEventListener('disconnect', () => {
-          if (cancelled || rfb !== client) return;
-          rfb = undefined;
-          scheduleReconnect();
-        });
-        function rejectConnection() {
-          if (cancelled || rfb !== client) return;
-          rfb = undefined;
-          onConnection('authFailed');
-          client.disconnect();
-        }
-        client.addEventListener('securityfailure', rejectConnection);
-        client.addEventListener('credentialsrequired', rejectConnection);
       } catch (error) {
         if (cancelled) return;
         if ([401, 403].includes(error.status)) onConnection('authFailed');
@@ -80,9 +76,10 @@ export default function Desktop({ leaseId, csrfToken, onConnection }) {
     return () => {
       cancelled = true;
       window.clearTimeout(reconnectTimer);
-      rfb?.disconnect();
+      heartbeat.close();
+      stopClient?.();
     };
-  }, [csrfToken, leaseId, onConnection]);
+  }, [csrfToken, leaseId, onConnection, onReplaced]);
 
   return <div className="experience__desktop" ref={targetRef} />;
 }

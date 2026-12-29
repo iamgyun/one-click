@@ -4,7 +4,7 @@ import LanguageSwitcher from './shared/LanguageSwitcher.jsx';
 import StartPage from './shared/home/StartPage.jsx';
 import ExperiencePage from './experience/ExperiencePage.jsx';
 import InputRecordingConsent from './shared/InputRecordingConsent.jsx';
-import { readEntryConsent, saveEntryConsent } from './shared/tabSession.js';
+import { readEntryConsent, saveEntryConsent, saveVmConnection } from './shared/tabSession.js';
 import { entryView, recordingConsentRequired, startView } from './shared/recordingFeature.js';
 
 const requiresRecordingConsent = recordingConsentRequired(import.meta.env?.VITE_INPUT_RECORDING_ENABLED);
@@ -22,6 +22,7 @@ export default function App() {
 
   useEffect(() => {
     saveEntryConsent(requiresRecordingConsent && view === 'experience');
+    if (view !== 'experience') saveVmConnection(null);
   }, [view]);
 
   useEffect(() => {

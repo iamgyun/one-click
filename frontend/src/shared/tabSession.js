@@ -1,6 +1,7 @@
 // Bump the version when the scope or wording of the consent changes.
 const ENTRY_KEY = 'oneclick-consent-keylogger-v2-entry';
 const VM_KEY = 'oneclick-consent-keylogger-v2-lease';
+const VM_CONNECTION_KEY = 'oneclick-vm-connection-lease';
 const RESTORING_KEY = 'oneclick-vm-restoring';
 
 function read(key) {
@@ -35,6 +36,17 @@ export function readVmConsent() {
 
 export function saveVmConsent(leaseId) {
   write(VM_KEY, leaseId);
+}
+
+export function readVmConnection() {
+  // Duplicating a tab may clone sessionStorage. Only a reload of the original
+  // document may resume its connection without another explicit user action.
+  const navigation = window.performance?.getEntriesByType?.('navigation')?.[0];
+  return navigation?.type === 'reload' ? read(VM_CONNECTION_KEY) : null;
+}
+
+export function saveVmConnection(leaseId) {
+  write(VM_CONNECTION_KEY, leaseId);
 }
 
 export function readRestoringStatus() {
