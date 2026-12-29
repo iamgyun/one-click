@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Icon from '../shared/Icon.jsx';
 import InputRecordingConsent from '../shared/InputRecordingConsent.jsx';
 import Desktop from './Desktop.jsx';
-import { fitDesktop } from './desktopClient.js';
 import StateArt from './StateArt.jsx';
 import useSession from './useSession.js';
 import './styles.css';
@@ -15,12 +14,10 @@ function formatTime(seconds) {
 export default function ExperiencePage({ copy, consentCopy, requiresRecordingConsent = true, onBack }) {
   const {
     phase, remaining, csrfToken, leaseId, failure, canBegin, restarting,
-    needsConsent, needsConnection, desktopAllowed, desktopReplaced, onDesktopReplaced,
-    confirmConsent, connectDesktop, endSession, retry,
+    needsConsent, needsConnection, desktopAllowed, confirmConsent, connectDesktop, endSession, retry,
   } = useSession({ requiresRecordingConsent });
   const [consentOpen, setConsentOpen] = useState(false);
   const [connection, setConnection] = useState('connecting');
-  const screenRef = useRef(null);
   const active = phase === 'active';
   const showDesktop = desktopAllowed;
   const canOpenConsent = needsConsent || canBegin;
@@ -30,13 +27,9 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
 
   let screenPhase = phase;
   if (needsConsent) screenPhase = 'consent';
-  else if (needsConnection) screenPhase = desktopReplaced ? 'replaced' : 'connectionReady';
+  else if (needsConnection) screenPhase = 'connectionReady';
   else if (showDesktop && connection !== 'connected') screenPhase = connection;
   const title = needsConsent ? consentCopy.required : copy[screenPhase];
-
-  useLayoutEffect(() => {
-    if (screenPhase === 'active') return fitDesktop(screenRef.current);
-  }, [screenPhase, leaseId]);
 
   useEffect(() => {
     if (!showDesktop) setConnection('connecting');
@@ -75,15 +68,9 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
             </strong>
           )}
         </div>
-        <div className="experience__screen" ref={screenRef}>
+        <div className="experience__screen">
           {showDesktop && (
-            <Desktop
-              key={leaseId}
-              leaseId={leaseId}
-              csrfToken={csrfToken}
-              onConnection={setConnection}
-              onReplaced={onDesktopReplaced}
-            />
+            <Desktop key={leaseId} leaseId={leaseId} csrfToken={csrfToken} onConnection={setConnection} />
           )}
           {screenPhase !== 'active' && (
             <div className={showDesktop ? 'experience__desktop-overlay' : 'experience__placeholder'}>
@@ -125,7 +112,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
                 onClick={connectDesktop}
                 disabled={!csrfToken}
               >
-                <Icon name="monitor" size={19} />{desktopReplaced ? copy.reconnectHere : copy.connectVm}
+                <Icon name="monitor" size={19} />{copy.connectVm}
               </button>
             )}
             {active && (

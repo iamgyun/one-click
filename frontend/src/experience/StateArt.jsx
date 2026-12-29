@@ -147,10 +147,6 @@ function Illustration({ phase }) {
   switch (phase) {
     case 'serviceChecking':
       return <Server />;
-    case 'replaced':
-      return <Monitor phase="busy" />;
-    case 'preparationFailed':
-      return <Record phase="resultInterrupted" />;
     case 'waiting':
       return <Monitor phase="connecting" />;
     case 'consent':

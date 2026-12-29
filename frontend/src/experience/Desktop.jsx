@@ -1,15 +1,14 @@
 import { useEffect, useRef } from 'react';
-import { attachDesktop } from './desktopClient.js';
 import { desktopUrl, request } from './sessionApi.js';
 
 const RETRY_DELAYS = [750, 1500, 3000];
 
-export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }) {
+export default function Desktop({ leaseId, csrfToken, onConnection }) {
   const targetRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
-    let stopClient;
+    let rfb;
     let reconnectTimer;
     let attempts = 0;
     onConnection('connecting');
@@ -45,19 +44,30 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
           return;
         }
 
-        stopClient = attachDesktop(RFB, targetRef.current, url, access.vnc_credentials, status => {
-          if (cancelled) return;
-          if (status === 'replaced') {
-            cancelled = true;
-            window.clearTimeout(reconnectTimer);
-            onReplaced(leaseId);
-          } else if (status === 'disconnected') {
-            scheduleReconnect();
-          } else {
-            if (status === 'connected') attempts = 0;
-            onConnection(status);
-          }
+        const client = new RFB(targetRef.current, url, {
+          credentials: access.vnc_credentials,
+          shared: false,
         });
+        rfb = client;
+        client.scaleViewport = true;
+        client.addEventListener('connect', () => {
+          if (cancelled || rfb !== client) return;
+          attempts = 0;
+          onConnection('connected');
+        });
+        client.addEventListener('disconnect', () => {
+          if (cancelled || rfb !== client) return;
+          rfb = undefined;
+          scheduleReconnect();
+        });
+        function rejectConnection() {
+          if (cancelled || rfb !== client) return;
+          rfb = undefined;
+          onConnection('authFailed');
+          client.disconnect();
+        }
+        client.addEventListener('securityfailure', rejectConnection);
+        client.addEventListener('credentialsrequired', rejectConnection);
       } catch (error) {
         if (cancelled) return;
         if ([401, 403].includes(error.status)) onConnection('authFailed');
@@ -70,9 +80,9 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
     return () => {
       cancelled = true;
       window.clearTimeout(reconnectTimer);
-      stopClient?.();
+      rfb?.disconnect();
     };
-  }, [csrfToken, leaseId, onConnection, onReplaced]);
+  }, [csrfToken, leaseId, onConnection]);
 
   return <div className="experience__desktop" ref={targetRef} />;
 }
