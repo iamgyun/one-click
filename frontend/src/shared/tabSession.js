@@ -43,5 +43,7 @@ export function readRestoringStatus() {
 
 export function saveRestoringStatus(phase) {
   if (phase === 'serviceChecking' || phase === 'serviceUnavailable') return;
-  write(RESTORING_KEY, phase === 'resetting' ? '1' : null);
+  // A reload can happen before the server reports the first RESETTING state.
+  const awaitingReset = ['ending', 'expired', 'resetting'].includes(phase);
+  write(RESTORING_KEY, awaitingReset ? '1' : null);
 }
