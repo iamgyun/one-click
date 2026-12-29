@@ -1,7 +1,7 @@
-// Enable this only for a VM image that actually contains the input recording demo.
-// Vite exposes the value at build time; an absent flag keeps the report demo truthful.
+// Only a verified no-recording build may skip the input recording consent.
+// Missing, empty, and malformed build flags fail closed.
 export function recordingConsentRequired(value) {
-  return value === 'true';
+  return value !== 'false';
 }
 
 export function entryView(hash, consented, requiresRecordingConsent) {

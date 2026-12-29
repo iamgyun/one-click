@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import socket
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -76,6 +77,94 @@ class VncLoopbackRelayTests(unittest.TestCase):
                     worker.join(3)
                 self.assertFalse(worker.is_alive(), "relay did not stop")
                 self.assertEqual(failures, [])
+
+    def test_shutdown_waits_for_pending_connect_and_closes_upstream(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as fake_vnc:
+            fake_vnc.bind(("127.0.0.1", 0))
+            fake_vnc.listen(1)
+            fake_vnc.settimeout(5)
+            relay_port = free_loopback_port()
+            stop = threading.Event()
+            ready = threading.Event()
+            connect_started = threading.Event()
+            failures: list[BaseException] = []
+            original_connect = socket.create_connection
+
+            def delayed_connect(*args: object, **kwargs: object) -> socket.socket:
+                connect_started.set()
+                time.sleep(2.7)
+                return original_connect(*args, **kwargs)
+
+            def run() -> None:
+                try:
+                    relay.serve(stop, ready)
+                except BaseException as exc:
+                    failures.append(exc)
+
+            with mock.patch.object(relay, "LISTEN_PORT", relay_port), mock.patch.object(
+                relay, "UPSTREAM_PORT", fake_vnc.getsockname()[1]
+            ), mock.patch.object(relay.socket, "create_connection", side_effect=delayed_connect):
+                server = threading.Thread(target=run, daemon=True)
+                server.start()
+                try:
+                    self.assertTrue(ready.wait(3), "relay did not bind")
+                    with original_connect(("127.0.0.1", relay_port), timeout=3):
+                        self.assertTrue(connect_started.wait(3), "upstream connect did not start")
+                        stop.set()
+                        server.join(2.25)
+                        self.assertTrue(server.is_alive(), "relay returned with connect still pending")
+                        upstream, _ = fake_vnc.accept()
+                        with upstream:
+                            upstream.settimeout(3)
+                            server.join(5)
+                            self.assertFalse(server.is_alive(), "relay did not drain its worker")
+                            self.assertEqual(upstream.recv(1), b"", "upstream remained open")
+                    self.assertEqual(failures, [])
+                    self.assertFalse(
+                        any(thread.name == "vnc-loopback-relay-client" for thread in threading.enumerate()),
+                        "relay left a client worker running",
+                    )
+                finally:
+                    stop.set()
+                    server.join(6)
+
+    def test_shutdown_closes_both_ends_of_active_forwarding(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as fake_vnc:
+            fake_vnc.bind(("127.0.0.1", 0))
+            fake_vnc.listen(1)
+            fake_vnc.settimeout(3)
+            relay_port = free_loopback_port()
+            stop = threading.Event()
+            ready = threading.Event()
+            failures: list[BaseException] = []
+
+            def run() -> None:
+                try:
+                    relay.serve(stop, ready)
+                except BaseException as exc:
+                    failures.append(exc)
+
+            with mock.patch.object(relay, "LISTEN_PORT", relay_port), mock.patch.object(
+                relay, "UPSTREAM_PORT", fake_vnc.getsockname()[1]
+            ):
+                server = threading.Thread(target=run, daemon=True)
+                server.start()
+                try:
+                    self.assertTrue(ready.wait(3), "relay did not bind")
+                    with socket.create_connection(("127.0.0.1", relay_port), timeout=3) as client:
+                        upstream, _ = fake_vnc.accept()
+                        with upstream:
+                            client.settimeout(3)
+                            upstream.settimeout(3)
+                            stop.set()
+                            server.join(3)
+                            self.assertFalse(server.is_alive(), "relay did not stop active forwarding")
+                            self.assertEqual(client.recv(1), b"")
+                            self.assertEqual(upstream.recv(1), b"")
+                    self.assertEqual(failures, [])
+                finally:
+                    stop.set()
+                    server.join(6)
 
 
 if __name__ == "__main__":

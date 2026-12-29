@@ -150,11 +150,12 @@ function Illustration({ phase }) {
     case 'waiting':
       return <Monitor phase="connecting" />;
     case 'consent':
+    case 'connectionReady':
     case 'available':
     case 'busy':
     case 'connecting':
     case 'reconnecting':
-      return <Monitor phase={phase} />;
+      return <Monitor phase={phase === 'connectionReady' ? 'available' : phase} />;
     case 'starting':
     case 'preparing':
       return <Layers />;

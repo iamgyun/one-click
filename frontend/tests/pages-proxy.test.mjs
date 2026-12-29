@@ -71,6 +71,7 @@ test('only a canonical fixed Funnel origin is accepted', async () => {
       () => { throw new Error('must not fetch'); },
     );
     assert.equal(result.status, 503, value);
+    assert.equal((await result.json()).error.code, 'VM_UNAVAILABLE', value);
   }
 });
 
@@ -91,7 +92,45 @@ test('path escapes, unsupported methods, and cross-site origins never reach upst
   for (const [ctx, kind, status] of badRequests) {
     const result = await proxyRequest(ctx, kind, () => { throw new Error('must not fetch'); });
     assert.equal(result.status, status);
+    assert.equal(typeof (await result.json()).error.code, 'string');
   }
+});
+
+test('proxy method errors and upstream 405 preserve the API error contract', async () => {
+  for (const [path, method, allowed] of [
+    ['/api/session/start', 'GET', 'POST'],
+    ['/api/availability', 'POST', 'GET'],
+  ]) {
+    const result = await proxyRequest(
+      context(path, { method, headers: { Origin: PAGE_ORIGIN } }),
+      'api',
+      () => { throw new Error('unsupported method must not reach upstream'); },
+    );
+    assert.equal(result.status, 405);
+    assert.equal(result.headers.get('allow'), allowed);
+    assert.deepEqual(await result.json(), {
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' },
+    });
+  }
+
+  const upstreamError = { error: { code: 'METHOD_NOT_ALLOWED', message: 'Backend method error.' } };
+  const forwarded = await proxyRequest(context('/api/availability'), 'api', async () =>
+    new Response(JSON.stringify(upstreamError), {
+      status: 405,
+      headers: { 'Content-Type': 'application/json', Allow: 'GET, HEAD' },
+    }));
+  assert.equal(forwarded.status, 405);
+  assert.equal(forwarded.headers.get('allow'), 'GET, HEAD');
+  assert.deepEqual(await forwarded.json(), upstreamError);
+
+  const unconfigured = await proxyRequest(
+    context('/api/availability', { env: { ORIGIN_SHARED_SECRET: '' } }),
+    'api',
+    () => { throw new Error('missing configuration must not reach upstream'); },
+  );
+  assert.equal(unconfigured.status, 503);
+  assert.equal(unconfigured.headers.get('cache-control'), 'no-store');
+  assert.equal((await unconfigured.json()).error.code, 'VM_UNAVAILABLE');
 });
 
 test('oversized API bodies and upstream redirects are blocked', async () => {

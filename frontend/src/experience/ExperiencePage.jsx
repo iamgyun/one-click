@@ -11,15 +11,15 @@ function formatTime(seconds) {
   return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export default function ExperiencePage({ copy, consentCopy, requiresRecordingConsent = false, onBack }) {
+export default function ExperiencePage({ copy, consentCopy, requiresRecordingConsent = true, onBack }) {
   const {
     phase, remaining, csrfToken, leaseId, failure, canBegin, restarting,
-    needsConsent, confirmConsent, endSession, retry,
+    needsConsent, needsConnection, desktopAllowed, confirmConsent, connectDesktop, endSession, retry,
   } = useSession({ requiresRecordingConsent });
   const [consentOpen, setConsentOpen] = useState(false);
   const [connection, setConnection] = useState('connecting');
   const active = phase === 'active';
-  const showDesktop = active && !needsConsent;
+  const showDesktop = desktopAllowed;
   const canOpenConsent = needsConsent || canBegin;
   const canConfirm = Boolean(csrfToken) && canOpenConsent;
   const canRetry = phase === 'serviceUnavailable';
@@ -27,6 +27,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
 
   let screenPhase = phase;
   if (needsConsent) screenPhase = 'consent';
+  else if (needsConnection) screenPhase = 'connectionReady';
   else if (showDesktop && connection !== 'connected') screenPhase = connection;
   const title = needsConsent ? consentCopy.required : copy[screenPhase];
 
@@ -90,7 +91,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
             <Icon name="error" size={17} />{copy[failure]}
           </p>
         )}
-        {(canOpenConsent || active || canRetry) && (
+        {(canOpenConsent || needsConnection || active || canRetry) && (
           <div className="experience__actions">
             {canOpenConsent && (
               <button
@@ -102,6 +103,16 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
                 <Icon name={restarting ? 'retry' : 'monitor'} size={19} />
                 {needsConsent ? consentCopy.connect : startLabel}
                 {canBegin && !restarting && <Icon name="arrow" />}
+              </button>
+            )}
+            {needsConnection && (
+              <button
+                className="action-button experience__button"
+                type="button"
+                onClick={connectDesktop}
+                disabled={!csrfToken}
+              >
+                <Icon name="monitor" size={19} />{copy.connectVm}
               </button>
             )}
             {active && (

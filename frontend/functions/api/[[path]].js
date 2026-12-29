@@ -19,13 +19,14 @@ const API_HEADERS = [
   'idempotency-key',
 ];
 
-function jsonError(status, message) {
-  return new Response(JSON.stringify({ error: { message } }), {
+function jsonError(status, code, message, extraHeaders = {}) {
+  return new Response(JSON.stringify({ error: { code, message } }), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
     },
   });
 }
@@ -66,12 +67,16 @@ function apiResponse(upstream, method) {
   // No upstream Location or hop-by-hop headers reach the browser. In
   // particular, a redirect must not reveal or navigate to the Funnel URL.
   if (upstream.status >= 300 && upstream.status < 400) {
-    return jsonError(502, 'VM backend returned an unexpected redirect.');
+    return jsonError(502, 'BAD_UPSTREAM_RESPONSE', 'VM backend returned an unexpected redirect.');
   }
   const headers = copyHeaders(upstream.headers, [
     'content-type',
     'retry-after',
   ]);
+  if (upstream.status === 405) {
+    const allow = upstream.headers.get('allow');
+    if (allow) headers.set('Allow', allow);
+  }
   const cookies = upstream.headers.getSetCookie?.() || [];
   if (cookies.length) {
     for (const cookie of cookies) headers.append('Set-Cookie', cookie);
@@ -91,27 +96,29 @@ function apiResponse(upstream, method) {
 export async function proxyRequest(context, kind, fetchUpstream = fetch) {
   const { request, env } = context;
   const config = upstreamOrigin(env);
-  if (!config) return jsonError(503, 'VM backend is not configured.');
+  if (!config) return jsonError(503, 'VM_UNAVAILABLE', 'VM backend is not configured.');
 
   const incoming = new URL(request.url);
   const isSocket = kind === 'websocket';
   if (isSocket ? incoming.pathname !== '/ws/desktop' : !API_METHODS.has(incoming.pathname)) {
-    return jsonError(404, 'Route not found.');
+    return jsonError(404, 'NOT_FOUND', 'Route not found.');
   }
 
   const origin = request.headers.get('origin');
   if (origin && origin !== incoming.origin) {
-    return jsonError(403, 'Invalid request origin.');
+    return jsonError(403, 'ORIGIN_FORBIDDEN', 'Invalid request origin.');
   }
   if (isSocket) {
     if (request.method !== 'GET' || !origin ||
         request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
-      return jsonError(400, 'WebSocket upgrade required.');
+      return jsonError(400, 'WEBSOCKET_REQUIRED', 'WebSocket upgrade required.');
     }
   } else if (request.method !== API_METHODS.get(incoming.pathname)) {
-    return jsonError(405, 'Method not allowed.');
+    return jsonError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', {
+      Allow: API_METHODS.get(incoming.pathname),
+    });
   } else if (request.method === 'POST' && !origin) {
-    return jsonError(403, 'Request origin required.');
+    return jsonError(403, 'ORIGIN_FORBIDDEN', 'Request origin required.');
   }
 
   const headers = copyHeaders(request.headers, isSocket
@@ -131,7 +138,7 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
         redirect: 'manual',
       });
       if (upstream.status !== 101 || !upstream.webSocket) {
-        return jsonError(502, 'VM desktop is unavailable.');
+        return jsonError(502, 'VM_UNAVAILABLE', 'VM desktop is unavailable.');
       }
       return upstream;
     }
@@ -140,11 +147,11 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
     if (request.method === 'POST') {
       const declaredLength = Number(request.headers.get('content-length'));
       if (Number.isFinite(declaredLength) && declaredLength > MAX_API_BODY_BYTES) {
-        return jsonError(413, 'Request body is too large.');
+        return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
       }
       body = await request.arrayBuffer();
       if (body.byteLength > MAX_API_BODY_BYTES) {
-        return jsonError(413, 'Request body is too large.');
+        return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
       }
     }
     const upstream = await fetchUpstream(target, {
@@ -155,7 +162,7 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
     });
     return apiResponse(upstream, request.method);
   } catch {
-    return jsonError(502, 'VM backend is unavailable.');
+    return jsonError(502, 'VM_UNAVAILABLE', 'VM backend is unavailable.');
   }
 }
 

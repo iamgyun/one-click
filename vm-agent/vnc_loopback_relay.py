@@ -11,6 +11,7 @@ import select
 import socket
 import sys
 import threading
+import time
 
 
 LISTEN_HOST = "127.0.0.1"
@@ -19,15 +20,22 @@ UPSTREAM_HOST = "127.0.0.1"
 UPSTREAM_PORT = 5903
 CHUNK_SIZE = 64 * 1024
 MAX_CLIENTS = 8
+CONNECT_TIMEOUT_SECONDS = 3
+IO_TIMEOUT_SECONDS = 10
+# Closing a socket normally interrupts sendall, but allow its full timeout too.
+SHUTDOWN_TIMEOUT_SECONDS = max(CONNECT_TIMEOUT_SECONDS, IO_TIMEOUT_SECONDS) + 2
 
 
 def forward(client: socket.socket, upstream: socket.socket) -> None:
     """Copy bytes in both directions without inspecting or recording them."""
-    client.settimeout(10)
-    upstream.settimeout(10)
+    client.settimeout(IO_TIMEOUT_SECONDS)
+    upstream.settimeout(IO_TIMEOUT_SECONDS)
     peers = {client: upstream, upstream: client}
     while True:
-        readable, _, _ = select.select((client, upstream), (), (), 0.5)
+        try:
+            readable, _, _ = select.select((client, upstream), (), (), 0.5)
+        except (OSError, ValueError):
+            return
         for source in readable:
             try:
                 data = source.recv(CHUNK_SIZE)
@@ -52,10 +60,17 @@ def serve(
     lock = threading.Lock()
 
     def handle(client: socket.socket) -> None:
+        upstream: socket.socket | None = None
         try:
             with client:
                 try:
-                    with socket.create_connection((UPSTREAM_HOST, UPSTREAM_PORT), timeout=3) as upstream:
+                    with socket.create_connection(
+                        (UPSTREAM_HOST, UPSTREAM_PORT), timeout=CONNECT_TIMEOUT_SECONDS
+                    ) as upstream:
+                        with lock:
+                            active.add(upstream)
+                        if stop.is_set():
+                            return
                         forward(client, upstream)
                 except OSError:
                     # The backend RFB-banner probe will report an unavailable VM.
@@ -63,6 +78,8 @@ def serve(
         finally:
             with lock:
                 active.discard(client)
+                if upstream is not None:
+                    active.discard(upstream)
                 workers.discard(threading.current_thread())
             slots.release()
 
@@ -83,12 +100,17 @@ def serve(
                     client, _ = listener.accept()
                 except socket.timeout:
                     continue
+                if stop.is_set():
+                    client.close()
+                    break
                 if not slots.acquire(blocking=False):
                     client.close()
                     continue
                 with lock:
                     active.add(client)
-                worker = threading.Thread(target=handle, args=(client,), daemon=True)
+                worker = threading.Thread(
+                    target=handle, args=(client,), name="vnc-loopback-relay-client", daemon=True
+                )
                 with lock:
                     workers.add(worker)
                 try:
@@ -101,16 +123,21 @@ def serve(
                     client.close()
                     raise
         finally:
+            stop.set()
             with lock:
-                clients = list(active)
+                sockets = list(active)
                 remaining_workers = list(workers)
-            for client in clients:
+            for peer in sockets:
                 try:
-                    client.shutdown(socket.SHUT_RDWR)
+                    peer.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+                peer.close()
+            deadline = time.monotonic() + SHUTDOWN_TIMEOUT_SECONDS
             for worker in remaining_workers:
-                worker.join(2)
+                worker.join(max(0, deadline - time.monotonic()))
+            if any(worker.is_alive() for worker in remaining_workers):
+                raise RuntimeError("VNC relay workers did not stop before shutdown timeout")
 
 
 def main() -> None:

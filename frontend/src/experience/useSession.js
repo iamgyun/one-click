@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { readRestoringStatus, readVmConsent, saveRestoringStatus, saveVmConsent } from '../shared/tabSession.js';
+import { readRestoringStatus, readVmConnection, readVmConsent, saveRestoringStatus, saveVmConnection, saveVmConsent } from '../shared/tabSession.js';
 import { fetchResult, fetchSession, request } from './sessionApi.js';
 import { canStart, experiencePhase, remainingSeconds, vmState } from './sessionState.js';
 
@@ -40,7 +40,7 @@ function useSessionResult(scope) {
   return response?.scope === scope ? response : {};
 }
 
-export default function useSession({ requiresRecordingConsent = false } = {}) {
+export default function useSession({ requiresRecordingConsent = true } = {}) {
   const [csrfToken, setCsrfToken] = useState('');
   const [now, setNow] = useState(Date.now);
   const [snapshot, setSnapshot] = useState({});
@@ -51,6 +51,7 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
   const [endedLeaseId, setEndedLeaseId] = useState(null);
   const [retryIndex, setRetryIndex] = useState(0);
   const [consentedLeaseId, setConsentedLeaseId] = useState(() => requiresRecordingConsent ? readVmConsent() : null);
+  const [connectionLeaseId, setConnectionLeaseId] = useState(readVmConnection);
   const [lastSessionStatus, setLastSessionStatus] = useState(readRestoringStatus);
   const [hadSession, setHadSession] = useState(lastSessionStatus === 'RESETTING');
   const startKey = useRef(null);
@@ -61,6 +62,8 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
   useEffect(() => {
     if (requiresRecordingConsent) saveVmConsent(consentedLeaseId);
   }, [consentedLeaseId, requiresRecordingConsent]);
+
+  useEffect(() => saveVmConnection(connectionLeaseId), [connectionLeaseId]);
 
   // Ignore pre-mutation responses and don't overlap slow polls.
   const refresh = useCallback(async () => {
@@ -98,6 +101,7 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
       // A poll can confirm allocation even when the start response was lost.
       if (canResume) startKey.current = null;
       setConsentedLeaseId(id => canResume && id === session.lease_id ? id : null);
+      setConnectionLeaseId(id => canResume && id === session.lease_id ? id : null);
     } catch {
       if (epoch === refreshEpoch.current) setServiceStatus('serviceUnavailable');
     } finally {
@@ -155,6 +159,8 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
   });
   const needsConsent = requiresRecordingConsent && (phase === 'active' || phase === 'preparing') &&
     session.lease_id !== consentedLeaseId;
+  const needsConnection = phase === 'active' && !needsConsent && session.lease_id !== connectionLeaseId;
+  const desktopAllowed = phase === 'active' && !needsConsent && !needsConnection;
   const canBegin = canStart(phase, availability);
 
   useEffect(() => saveRestoringStatus(phase), [phase]);
@@ -162,6 +168,7 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
   useEffect(() => {
     if (phase !== 'expired') return;
     setConsentedLeaseId(null);
+    setConnectionLeaseId(null);
     refresh();
   }, [phase, refresh]);
 
@@ -180,6 +187,9 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
       startKey.current ??= crypto.randomUUID();
     } else {
       setConsentedLeaseId(null);
+      // Ending takes the desktop down immediately. A failed end must require
+      // a fresh, explicit connect action before opening another VNC socket.
+      setConnectionLeaseId(null);
       if (endRequest.current?.lease !== session.lease_id) {
         endRequest.current = { lease: session.lease_id, key: crypto.randomUUID() };
       }
@@ -200,6 +210,7 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
         setEndedLeaseId(null);
         setSnapshot(previous => ({ availability: previous.availability, session: data.session }));
         setConsentedLeaseId(data.session.lease_id);
+        setConnectionLeaseId(data.session.lease_id);
       } else {
         setEndedLeaseId(session.lease_id);
         setLastSessionStatus('ENDED');
@@ -219,16 +230,25 @@ export default function useSession({ requiresRecordingConsent = false } = {}) {
   }
 
   function confirmConsent() {
-    if (needsConsent) setConsentedLeaseId(session.lease_id);
-    else submit('start');
+    if (needsConsent) {
+      setConsentedLeaseId(session.lease_id);
+      setConnectionLeaseId(session.lease_id);
+    } else {
+      submit('start');
+    }
+  }
+
+  function connectDesktop() {
+    if (phase === 'active' && !needsConsent && csrfToken) setConnectionLeaseId(session.lease_id);
   }
 
   return {
-    phase, remaining, csrfToken, canBegin, needsConsent,
+    phase, remaining, csrfToken, canBegin, needsConsent, needsConnection, desktopAllowed,
     leaseId: session?.lease_id,
     failure: serviceStatus ? null : failure,
     restarting: canBegin && (hadSession || Boolean(result)),
     confirmConsent,
+    connectDesktop,
     endSession: () => submit('end'),
     retry: () => setRetryIndex(value => value + 1),
   };
