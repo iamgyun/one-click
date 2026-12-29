@@ -1,0 +1,138 @@
+import { useEffect, useState } from 'react';
+import Icon from '../shared/Icon.jsx';
+import InputRecordingConsent from '../shared/InputRecordingConsent.jsx';
+import Desktop from './Desktop.jsx';
+import StateArt from './StateArt.jsx';
+import useSession from './useSession.js';
+import './styles.css';
+
+function formatTime(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export default function ExperiencePage({ copy, consentCopy, onBack }) {
+  const {
+    phase, remaining, csrfToken, leaseId, failure, canBegin, restarting,
+    needsConsent, confirmConsent, endSession, retry,
+  } = useSession();
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [connection, setConnection] = useState('connecting');
+  const active = phase === 'active';
+  const showDesktop = active && !needsConsent;
+  const canOpenConsent = needsConsent || canBegin;
+  const canConfirm = Boolean(csrfToken) && canOpenConsent;
+  const canRetry = phase === 'serviceUnavailable';
+  const startLabel = restarting ? copy.startAgain : copy.startVm;
+
+  let screenPhase = phase;
+  if (needsConsent) screenPhase = 'consent';
+  else if (showDesktop && connection !== 'connected') screenPhase = connection;
+  const title = needsConsent ? consentCopy.required : copy[screenPhase];
+
+  useEffect(() => {
+    if (!showDesktop) setConnection('connecting');
+  }, [showDesktop]);
+
+  function handleConfirm() {
+    if (!canConfirm) return;
+    setConsentOpen(false);
+    confirmConsent();
+  }
+
+  const practiceNote = (
+    <p className="experience__note"><Icon name="shield" size={15} />{copy.practiceOnly}</p>
+  );
+
+  return (
+    <main className="experience container" aria-labelledby="experience-title">
+      <button className="experience__back" type="button" onClick={onBack}>
+        <Icon name="back" size={16} />{copy.back}
+      </button>
+      <div className="experience__intro">
+        <p className="experience__eyebrow">{copy.eyebrow}</p>
+        <h1 id="experience-title">{copy.title}</h1>
+        <p>{copy.description}</p>
+      </div>
+
+      <section className="experience__stage" aria-label={copy.screenTitle}>
+        <div className="experience__toolbar">
+          <span className="experience__screen-title">
+            <Icon name="monitor" size={19} />{copy.screenTitle}
+          </span>
+          {practiceNote}
+          {active && (
+            <strong className="experience__timer">
+              <Icon name="clock" size={16} />{copy.remaining} {formatTime(remaining)}
+            </strong>
+          )}
+        </div>
+        <div className="experience__screen">
+          {showDesktop && (
+            <Desktop key={leaseId} leaseId={leaseId} csrfToken={csrfToken} onConnection={setConnection} />
+          )}
+          {screenPhase !== 'active' && (
+            <div className={showDesktop ? 'experience__desktop-overlay' : 'experience__placeholder'}>
+              <StateArt phase={screenPhase} />
+              <strong>{title}</strong>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <div className="experience__controls">
+        <p className="experience__status" role="status" aria-atomic="true">
+          {screenPhase === 'active' && <strong>{copy.active} · </strong>}
+          {needsConsent ? consentCopy.beforeConnection : copy.help[screenPhase]}
+        </p>
+        {failure && (
+          <p className="experience__error" role="alert">
+            <Icon name="error" size={17} />{copy[failure]}
+          </p>
+        )}
+        {(canOpenConsent || active || canRetry) && (
+          <div className="experience__actions">
+            {canOpenConsent && (
+              <button
+                className="action-button experience__button"
+                type="button"
+                onClick={() => setConsentOpen(true)}
+              >
+                <Icon name={restarting ? 'retry' : 'monitor'} size={19} />
+                {needsConsent ? consentCopy.connect : startLabel}
+                {canBegin && !restarting && <Icon name="arrow" />}
+              </button>
+            )}
+            {active && (
+              <button
+                className="action-button experience__button experience__button--secondary"
+                type="button"
+                onClick={endSession}
+              >
+                <Icon name="stop" size={19} />{copy.endVm}
+              </button>
+            )}
+            {canRetry && (
+              <button className="action-button experience__button" type="button" onClick={retry}>
+                <Icon name="retry" size={19} />{copy.retry}
+              </button>
+            )}
+          </div>
+        )}
+        {practiceNote}
+        {screenPhase === 'active' && <p className="experience__touch">{copy.touch}</p>}
+      </div>
+      {consentOpen && (
+        <InputRecordingConsent
+          key={needsConsent ? leaseId : 'start'}
+          copy={consentCopy}
+          confirmLabel={needsConsent ? consentCopy.connect : consentCopy.start}
+          onConfirm={handleConfirm}
+          onCancel={() => setConsentOpen(false)}
+          canConfirm={canConfirm}
+          notice={canConfirm ? undefined : title}
+        />
+      )}
+    </main>
+  );
+}

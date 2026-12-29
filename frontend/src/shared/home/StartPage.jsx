@@ -1,8 +1,9 @@
+import Icon from '../Icon.jsx';
 import './styles.css';
 import '../../pc/home/styles.css';
 import '../../mobile/home/styles.css';
 
-export default function StartPage({ copy }) {
+export default function StartPage({ copy, onStart }) {
   return (
     <>
       <div className="page-atmosphere" aria-hidden="true">
@@ -40,25 +41,17 @@ export default function StartPage({ copy }) {
           </p>
           <div className="home__action">
             <button
-              className="home__start"
+              className="action-button home__start"
               type="button"
               aria-describedby="simulation-notice"
-              disabled
+              onClick={onStart}
             >
-              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                <rect x="2" y="3.5" width="20" height="14" rx="2" />
-                <path d="M12 17.5v3M7 21h10" />
-              </svg>
-              {copy.startPending}
-              <svg className="home__arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M3 12h17m-7-7 7 7-7 7" />
-              </svg>
+              <Icon name="monitor" size={21} strokeWidth={1.7} />
+              {copy.start}
+              <Icon className="home__arrow" name="arrow" size={20} strokeWidth={2} />
             </button>
             <p className="home__notice" id="simulation-notice">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <path d="M12 2 3.5 5v6c0 5 3.5 9 8.5 11 5-2 8.5-6 8.5-11V5Z" />
-                <path d="m8 12 2.5 2.5L16 9" />
-              </svg>
+              <Icon name="shield" size={15} strokeWidth={1.8} />
               {copy.notice}
             </p>
           </div>

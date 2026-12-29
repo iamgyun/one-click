@@ -2,6 +2,14 @@ import { useEffect, useState } from 'react';
 import { translations } from './shared/translations.js';
 import LanguageSwitcher from './shared/LanguageSwitcher.jsx';
 import StartPage from './shared/home/StartPage.jsx';
+import ExperiencePage from './experience/ExperiencePage.jsx';
+import InputRecordingConsent from './shared/InputRecordingConsent.jsx';
+import { readEntryConsent, saveEntryConsent } from './shared/tabSession.js';
+
+function viewFromHash(consented) {
+  if (window.location.hash !== '#experience') return 'home';
+  return consented ? 'experience' : 'consent';
+}
 
 export default function App() {
   const [language, setLanguage] = useState(() => {
@@ -11,7 +19,12 @@ export default function App() {
       return 'en';
     }
   });
+  const [view, setView] = useState(() => viewFromHash(readEntryConsent()));
   const copy = translations[language];
+
+  useEffect(() => {
+    saveEntryConsent(view === 'experience');
+  }, [view]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -22,11 +35,27 @@ export default function App() {
     }
   }, [language]);
 
+  useEffect(() => {
+    const syncView = () => setView(current => viewFromHash(current === 'experience'));
+    window.addEventListener('hashchange', syncView);
+    return () => window.removeEventListener('hashchange', syncView);
+  }, []);
+
+  function openExperience() {
+    window.location.hash = 'experience';
+    setView('experience');
+  }
+
+  function closeExperience() {
+    window.location.hash = '';
+    setView('home');
+  }
+
   return (
     <>
       <header className="site-header">
         <div className="container site-header__inner">
-          <span className="brand">
+          <a className="brand" href="/" aria-label={copy.homeLabel}>
             ONECLICK
             <svg
               width="14"
@@ -38,11 +67,23 @@ export default function App() {
             >
               <path d="M2.5 1 14 8.5l-4.3.7 1.8 4.2-2.2 1-1.8-4.2-2.6 3L2.5 1Z" />
             </svg>
-          </span>
+          </a>
           <LanguageSwitcher language={language} onChange={setLanguage} label={copy.language} />
         </div>
       </header>
-      <StartPage copy={copy} />
+      {view === 'experience' ? (
+        <ExperiencePage copy={copy.experience} consentCopy={copy.recordingConsent} onBack={closeExperience} />
+      ) : (
+        <StartPage copy={copy} onStart={() => setView('consent')} />
+      )}
+      {view === 'consent' && (
+        <InputRecordingConsent
+          copy={copy.recordingConsent}
+          confirmLabel={copy.recordingConsent.continue}
+          onConfirm={openExperience}
+          onCancel={closeExperience}
+        />
+      )}
     </>
   );
 }
