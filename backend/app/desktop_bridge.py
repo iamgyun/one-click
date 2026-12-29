@@ -1,0 +1,276 @@
+"""Owned binary WebSocket/TCP bridge; all controls drain before VM reset."""
+
+import asyncio
+import logging
+from contextlib import suppress
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from fastapi import APIRouter, WebSocket
+from sqlalchemy.orm import Session
+from starlette.websockets import WebSocketDisconnect
+
+from app.errors import ApiError
+from app.models import BrowserSession, Experience, VmSlot
+from app.security import require_browser, require_desktop_lease, require_origin, timestamp
+from app.session_service import write_session
+
+router = APIRouter()
+logger = logging.getLogger(__name__)
+TCP_CLOSE_TIMEOUT = 2
+TCP_ABORT_TIMEOUT = 0.5
+WEBSOCKET_CLOSE_TIMEOUT = 1.5
+TASK_CANCEL_TIMEOUT = 0.5
+
+
+@dataclass(eq=False)
+class DesktopConnection:
+    websocket: WebSocket
+    lease_id: str
+    task: asyncio.Task
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    tcp_closed: bool = False
+    websocket_closed: bool = False
+
+    @property
+    def drained(self) -> bool:
+        return self.tcp_closed and self.websocket_closed
+
+
+class DesktopRegistry:
+    def __init__(self):
+        self.blocked = True
+        self.connection: DesktopConnection | None = None
+        self.lock = asyncio.Lock()
+
+    async def _stop(self, connection: DesktopConnection) -> bool:
+        connection.stop.set()
+        try:
+            await asyncio.wait_for(connection.done.wait(), timeout=5)
+            return connection.drained
+        except TimeoutError:
+            connection.task.cancel()
+            try:
+                await asyncio.wait_for(connection.done.wait(), timeout=2)
+                return connection.drained
+            except TimeoutError:
+                return False
+
+    async def attach(self, websocket: WebSocket, lease_id: str) -> DesktopConnection | None:
+        async with self.lock:
+            if self.blocked:
+                return None
+            if self.connection and not await self._stop(self.connection):
+                self.blocked = True
+                return None
+            connection = DesktopConnection(websocket, lease_id, asyncio.current_task())
+            self.connection = connection
+            return connection
+
+    async def drain(self) -> bool:
+        async with self.lock:
+            self.blocked = True
+            return not self.connection or await self._stop(self.connection)
+
+    async def allow(self) -> None:
+        async with self.lock:
+            self.blocked = False
+
+
+def connection_presence(engine, lease_id: str, connected: bool, grace: int) -> None:
+    with write_session(engine) as db:
+        slot = db.get(VmSlot, 1)
+        experience = (
+            db.get(Experience, slot.current_experience_id) if slot.current_experience_id else None
+        )
+        current = (
+            experience is not None
+            and slot.state == experience.status == "ACTIVE"
+            and experience.lease_id == lease_id
+        )
+        if connected:
+            browser = db.get(BrowserSession, experience.browser_session_id) if experience else None
+            now = timestamp()
+            if browser is None or browser.expires_at <= now:
+                raise ApiError(401, "AUTH_REQUIRED", "참가자 세션이 만료되었습니다.")
+            if (
+                not current
+                or experience.expires_at is None
+                or experience.expires_at <= now
+                or (
+                    experience.disconnect_deadline is not None
+                    and experience.disconnect_deadline <= now
+                )
+            ):
+                raise ApiError(403, "DESKTOP_FORBIDDEN", "화면 연결 사용권이 만료되었습니다.")
+            experience.disconnect_deadline = None
+        elif current and experience.disconnect_deadline is None:
+            # A failed reconnect must not move an already-expired grace deadline.
+            experience.disconnect_deadline = timestamp() + grace
+
+
+def check_socket(websocket: WebSocket, lease_id: str) -> None:
+    require_origin(websocket)
+    with Session(websocket.app.state.engine) as db:
+        now = timestamp()
+        browser = require_browser(db, websocket, now)
+        require_desktop_lease(db, browser, lease_id, now)
+
+
+async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -> None:
+    writer = None
+    tasks = []
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(settings.vnc_host, settings.vnc_port), timeout=3
+        )
+        if connection.stop.is_set():
+            return
+        # The DB may have changed while connecting to VNC.
+        await asyncio.to_thread(check_socket, websocket, connection.lease_id)
+        await asyncio.to_thread(
+            connection_presence,
+            websocket.app.state.engine,
+            connection.lease_id,
+            True,
+            settings.reconnect_grace_seconds,
+        )
+        if connection.stop.is_set():
+            return
+        protocols = websocket.scope.get("subprotocols", [])
+        await websocket.accept(subprotocol="binary" if "binary" in protocols else None)
+
+        async def to_vnc():
+            while True:
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    connection.websocket_closed = True
+                    return
+                payload = message.get("bytes")
+                if payload is None or len(payload) > 1024 * 1024:
+                    return
+                writer.write(payload)
+                await asyncio.wait_for(writer.drain(), timeout=5)
+
+        async def to_browser():
+            while data := await reader.read(65536):
+                await asyncio.wait_for(websocket.send_bytes(data), timeout=5)
+
+        async def authorization():
+            while True:
+                await asyncio.sleep(settings.lifecycle_poll_seconds)
+                await asyncio.to_thread(check_socket, websocket, connection.lease_id)
+
+        tasks = [
+            asyncio.create_task(job())
+            for job in (
+                to_vnc,
+                to_browser,
+                authorization,
+                connection.stop.wait,
+            )
+        ]
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except WebSocketDisconnect:
+        connection.websocket_closed = True
+    except Exception as exc:
+        logger.info("Desktop stream closed (%s)", type(exc).__name__)
+    finally:
+        await finish_critical(close_transport(websocket, connection, writer, tasks))
+
+
+async def finish_critical(awaitable):
+    """Finish bounded resource/DB cleanup even if the request task is cancelled."""
+    task = asyncio.create_task(awaitable)
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            continue
+    return task.result()
+
+
+def consume_result(task: asyncio.Task) -> None:
+    with suppress(BaseException):
+        task.result()
+
+
+async def completed(task: asyncio.Task, timeout: float) -> bool:
+    done, _ = await asyncio.wait((task,), timeout=timeout)
+    if not done:
+        return False
+    try:
+        task.result()
+        return True
+    except Exception, asyncio.CancelledError:
+        return False
+
+
+async def close_transport(websocket, connection, writer, tasks) -> None:
+    for task in tasks:
+        task.cancel()
+        task.add_done_callback(consume_result)
+    if tasks:
+        await asyncio.wait(tasks, timeout=TASK_CANCEL_TIMEOUT)
+    connection.tcp_closed = writer is None
+    if writer is not None:
+        closing = None
+        try:
+            writer.close()
+            closing = asyncio.create_task(writer.wait_closed())
+            connection.tcp_closed = await completed(closing, TCP_CLOSE_TIMEOUT)
+            if not connection.tcp_closed and not closing.done():
+                # close() may still be flushing a blocked TCP write buffer.
+                writer.transport.abort()
+                connection.tcp_closed = await completed(closing, TCP_ABORT_TIMEOUT)
+        except AttributeError, OSError, RuntimeError:
+            connection.tcp_closed = False
+        finally:
+            if closing is not None and not closing.done():
+                closing.cancel()
+                closing.add_done_callback(consume_result)
+    if not connection.websocket_closed:
+        closing = asyncio.create_task(websocket.close(code=1000))
+        connection.websocket_closed = await completed(closing, WEBSOCKET_CLOSE_TIMEOUT)
+        if not closing.done():
+            closing.cancel()
+            closing.add_done_callback(consume_result)
+
+
+@router.websocket("/ws/desktop")
+async def desktop_socket(websocket: WebSocket):
+    state = websocket.app.state
+    connection = None
+    try:
+        pairs = list(websocket.query_params.multi_items())
+        if len(pairs) != 1 or pairs[0][0] != "lease_id" or not state.settings.lifecycle_enabled:
+            raise ApiError(403, "DESKTOP_FORBIDDEN", "Invalid desktop request.")
+        lease_id = str(UUID(pairs[0][1]))
+        await asyncio.to_thread(check_socket, websocket, lease_id)
+        connection = await state.desktop_registry.attach(websocket, lease_id)
+        if connection is None:
+            raise ApiError(403, "DESKTOP_FORBIDDEN", "Desktop is resetting.")
+        await relay(websocket, connection, state.settings)
+    except Exception as exc:
+        logger.info("Desktop handshake denied (%s)", type(exc).__name__)
+        with suppress(RuntimeError):
+            await websocket.close(code=1008)
+    finally:
+        if connection is not None:
+            # Signal only after both TCP and WebSocket sides have finished closing.
+            try:
+                await finish_critical(
+                    asyncio.to_thread(
+                        connection_presence,
+                        state.engine,
+                        connection.lease_id,
+                        False,
+                        state.settings.reconnect_grace_seconds,
+                    )
+                )
+            finally:
+                connection.done.set()
+                state.lifecycle_wakeup.set()

@@ -74,11 +74,13 @@ def test_openapi_only_exposes_implemented_routes_and_docs_can_be_disabled(
             "/api/session/start",
             "/api/session/current",
             "/api/session/desktop-access",
+            "/api/session/end",
+            "/api/session/result",
         }
         assert client.get("/docs").status_code == 200
         response = client.post("/api/session/end", json={})
-        assert response.status_code == 404
-        assert response.json()["error"]["code"] == "NOT_FOUND"
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
     with TestClient(create_app(settings.model_copy(update={"api_docs_enabled": False}))) as client:
         assert client.get("/docs").status_code == 404
         assert client.get("/openapi.json").status_code == 404

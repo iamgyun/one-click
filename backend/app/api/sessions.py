@@ -8,12 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.errors import ApiError
+from app.lifecycle import end_experience
 from app.models import BrowserSession, Experience, VmSlot
 from app.schemas import (
     AvailabilityResponse,
     BrowserSessionResponse,
     DesktopAccessResponse,
     ErrorResponse,
+    LifecycleResultResponse,
     SessionResponse,
 )
 from app.security import (
@@ -63,6 +65,11 @@ class StartRequest(BaseModel):
 
 
 class DesktopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lease_id: UUID
+
+
+class EndRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lease_id: UUID
 
@@ -203,3 +210,75 @@ def desktop_access(payload: DesktopRequest, request: Request) -> dict:
         if password:
             result["vnc_credentials"] = {"password": password}
         return result
+
+
+@router.post(
+    "/session/end",
+    status_code=202,
+    response_model=SessionResponse,
+    dependencies=[Depends(browser_cookie)],
+    openapi_extra={"parameters": [CSRF, START_KEY]},
+    responses={200: {"model": SessionResponse}, **errors(401, 403, 409, 503)},
+)
+async def end(payload: EndRequest, request: Request, response: Response) -> dict:
+    import asyncio
+
+    require_origin(request)
+    keys = request.headers.getlist("idempotency-key")
+    if len(keys) != 1 or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", keys[0]):
+        raise ApiError(422, "IDEMPOTENCY_KEY_REQUIRED", "유효한 Idempotency-Key가 필요합니다.")
+
+    def terminate():
+        with write_session(request.app.state.engine) as db:
+            now = timestamp()
+            browser = require_browser(db, request, now)
+            require_csrf(request, browser)
+            experience, created = end_experience(
+                db,
+                browser,
+                str(payload.lease_id),
+                keys[0],
+                now,
+                request.app.state.settings.reset_timeout_seconds,
+            )
+            return session_payload(experience, now), created
+
+    result, created = await asyncio.to_thread(terminate)
+    if created:
+        await request.app.state.desktop_registry.drain()
+    request.app.state.lifecycle_wakeup.set()
+    response.status_code = 202 if created else 200
+    return result
+
+
+@router.get(
+    "/session/result",
+    response_model=LifecycleResultResponse,
+    dependencies=[Depends(browser_cookie)],
+    responses=errors(401, 409, 503),
+)
+def lifecycle_result(request: Request) -> dict:
+    from app.models import LifecycleOperation, LifecycleOutcome
+
+    with Session(request.app.state.engine) as db:
+        now = timestamp()
+        browser = require_browser(db, request, now)
+        current = get_current_experience(db, browser.id)
+        if current and current.status in {"PREPARING", "ACTIVE"}:
+            raise ApiError(409, "RESULT_PENDING", "체험이 진행 중입니다.")
+        outcome = db.get(LifecycleOutcome, browser.id)
+        if outcome is None:
+            return {"result": None}
+        experience = db.get(Experience, outcome.experience_id)
+        operation = db.get(LifecycleOperation, outcome.operation_id)
+        if operation is None or operation.status not in {"SUCCEEDED", "FAILED"}:
+            raise ApiError(409, "RESULT_PENDING", "체험 환경을 정리하고 있습니다.")
+        return {
+            "result": {
+                "status": "reset_failed" if operation.status == "FAILED" else "interrupted",
+                "session_id": experience.id,
+                "lease_id": experience.lease_id,
+                "reason": experience.end_reason,
+                "scoring_pending": True,
+            }
+        }

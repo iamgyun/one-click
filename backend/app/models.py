@@ -29,6 +29,11 @@ class VmSlot(Base):
         ForeignKey("experiences.id", name="fk_vm_slots_current_experience_id_experiences"),
         nullable=True,
     )
+    reset_operation_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("lifecycle_operations.id", name="fk_vm_slots_reset_operation_id"),
+        nullable=True,
+    )
 
 
 class BrowserSession(Base):
@@ -64,6 +69,9 @@ class Experience(Base):
     created_at: Mapped[int] = mapped_column(Integer, nullable=False)
     preparation_deadline: Mapped[int] = mapped_column(Integer, nullable=False)
     expires_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ended_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    disconnect_deadline: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class StartKey(Base):
@@ -79,5 +87,66 @@ class StartKey(Base):
     experience_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("experiences.id", name="fk_start_keys_experience_id"),
+        nullable=False,
+    )
+
+
+class LifecycleOperation(Base):
+    """Durable host-reset request; network retries always retain this ID."""
+
+    __tablename__ = "lifecycle_operations"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED')",
+            name="ck_lifecycle_operations_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    experience_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("experiences.id", name="fk_lifecycle_operations_experience_id"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    deadline: Mapped[int] = mapped_column(Integer, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
+
+
+class EndKey(Base):
+    __tablename__ = "end_keys"
+
+    browser_session_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("browser_sessions.id", name="fk_end_keys_browser_session_id"),
+        primary_key=True,
+    )
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    lease_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("experiences.lease_id", name="fk_end_keys_lease_id"),
+        nullable=False,
+    )
+
+
+class LifecycleOutcome(Base):
+    """Latest completed lifecycle per browser, independent of timestamp ties."""
+
+    __tablename__ = "lifecycle_outcomes"
+
+    browser_session_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("browser_sessions.id", name="fk_lifecycle_outcomes_browser_session_id"),
+        primary_key=True,
+    )
+    experience_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("experiences.id", name="fk_lifecycle_outcomes_experience_id"),
+        nullable=False,
+    )
+    operation_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("lifecycle_operations.id", name="fk_lifecycle_outcomes_operation_id"),
         nullable=False,
     )

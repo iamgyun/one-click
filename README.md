@@ -2,11 +2,11 @@
 
 QR로 접속해 실제 VM 화면을 조작하며 보안 위협과 대응 방법을 배우는 체험 게임입니다.
 
-현재 React와 Vite로 만든 **체험 시작 화면**을 PC와 모바일에서 확인할 수 있습니다. 한국어와 영어를 전환할 수 있으며, 시작 화면의 세션 API 연동과 VM 화면 연결은 준비 중입니다.
+현재 React와 Vite로 만든 **시작·VM 준비·세션 화면**을 PC와 모바일에서 확인할 수 있습니다. 한국어와 영어를 전환하고 참가자 세션·noVNC 화면·종료 상태를 API에 연결합니다. 실제 호스트를 사용하는 체험은 배포 설정과 현장 검증 후 제공합니다.
 
-**FastAPI 백엔드와 익명 세션·단일 VM 사용권 관리**도 구현되어 있습니다. 설정·DB 마이그레이션, 참가자 쿠키·CSRF·Origin 검증, 사용권 배정과 화면 접속 인증 API를 실행할 수 있습니다. 실제 VM 준비 확인·활성화, 화면 중계, 종료·자동 초기화와 체험 진행·결과 UI는 후속 작업입니다.
+**FastAPI 백엔드와 익명 세션·단일 VM 사용권 관리**도 구현되어 있습니다. 설정·DB 마이그레이션, 참가자 쿠키·CSRF·Origin 검증, 사용권 배정과 화면 접속 인증에 더해 VM 준비 확인·활성화, 20분 만료·재접속 유예, 종료·복원 상태 관리를 제공합니다. 서버가 `/ws/desktop`의 실제 연결을 관리하고 종료를 확인한 뒤 호스트 에이전트에 복원을 요청합니다. 게임 채점·결과 저장과 실제 VMware 통합 검증은 후속 작업입니다.
 
-#5의 선행 작업은 [PR #18](https://github.com/taehyeon-git/one-click/pull/18)에서 구현한 #1입니다. 실제 VM 준비·초기화와 연결 수명은 #6·#7에서 이어집니다.
+#7은 병합된 [Pages·VNC 중계 기반 #27](https://github.com/taehyeon-git/one-click/pull/27)과 [호스트 에이전트 #28](https://github.com/taehyeon-git/one-click/pull/28)을 연결합니다. 실제 VM 호출은 기본값으로 비활성화되어 있으며, [백엔드 실행 안내](backend/README.md)의 설정과 배포 검증을 마친 뒤 명시적으로 활성화합니다.
 
 ## MVP 범위
 
@@ -27,8 +27,8 @@ VMware 사용, 단일 체험 방식과 FastAPI 백엔드는 결정된 범위입�
 | 프론트엔드 | React + Vite + noVNC | 게임 UI, VM 화면과 입력 |
 | 백엔드 | Python 3.14 + FastAPI + SQLite + SQLAlchemy/Alembic | 설정·DB·익명 인증·단일 사용권·화면 인증, 결과는 후속 구현 |
 | Python 도구 | uv 0.14.0 + pytest + Ruff | 의존성 잠금, 테스트, 코드 검사 |
-| 웹 진입점 | Nginx + HTTPS | 웹/API/WebSocket 라우팅과 화면 접속 인증 |
-| 화면 중계 | websockify | WebSocket ↔ VNC 변환 |
+| 웹 진입점 | Cloudflare Pages + Tailscale Funnel | 같은 Origin의 웹/API/WebSocket, edge secret 검증 |
+| 화면 중계 | FastAPI WebSocket + 고정 TCP 릴레이 | 인증된 VNC 연결, 재접속 교체와 종료 확인 |
 | VM | VMware Workstation Pro 가정 | 체험 데스크톱과 초기 스냅샷 |
 | 호스트 관리 | Python 에이전트 + vmrun | 고정된 VM의 상태 조회와 초기화 |
 | 서버 ↔ 호스트 | Tailscale 제안 | 사설 연결과 포트별 접근 제어 |
@@ -37,11 +37,11 @@ VMware 사용, 단일 체험 방식과 FastAPI 백엔드는 결정된 범위입�
 
 ```mermaid
 flowchart LR
-    U[브라우저 · React/noVNC] <-->|HTTPS / WSS| N[Nginx]
-    N -->|API| B[FastAPI]
+    U[브라우저 · React/noVNC] <-->|HTTPS / WSS| N[Pages · Funnel]
+    N <-->|API와 인증된 WebSocket| B[FastAPI]
     B <--> D[(SQLite)]
-    N <-->|인증된 화면 연결| W[websockify]
-    W <-->|사설망 VNC| V[VMware 호스트의 VNC]
+    B <-->|고정 사설 TCP| W[Windows loopback relay]
+    W <-->|loopback VNC| V[VMware 호스트의 VNC]
     V <--> M[체험 VM 1대]
     B -->|인증된 관리 요청| A[호스트 에이전트]
     A --> R[vmrun]
@@ -90,7 +90,7 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 위는 PowerShell 명령입니다. macOS/Linux는 `.env`가 없을 때 `cp .env.example .env`로 복사하고 같은 uv 명령을 실행합니다. 예시의 `COOKIE_SECURE=false`는 HTTP 루프백 개발 전용입니다. 운영 환경은 HTTPS와 `COOKIE_SECURE=true`가 필요합니다.
 
-<http://127.0.0.1:8000/docs>에서 현재 API를 확인할 수 있습니다. [세션 생성·조회 예제](backend/README.md)는 VM 없이 실행할 수 있습니다. 새 DB의 VM은 `RESETTING`이므로 시작은 409를 반환하며, 실제 준비를 확인하는 #6·#7 연동 전에는 화면 조작을 시작하지 않습니다. 루트 `.env.example`은 향후 서비스 연결 설계용이며 현재 로더가 읽지 않습니다. Docker Compose 실행 명령은 아직 제공하지 않습니다.
+<http://127.0.0.1:8000/docs>에서 현재 API를 확인할 수 있습니다. [세션 생성·조회 예제](backend/README.md)는 VM 없이 실행할 수 있습니다. 기본 비활성 모드의 새 DB는 `RESETTING`을 유지합니다. `LIFECYCLE_ENABLED=true`로 단일 worker를 실행하면 자체 복원 작업의 성공을 확인한 뒤에만 참가자를 받습니다. 루트 `.env.example`은 서비스 연결 설계용이며 현재 로더가 읽지 않습니다. Docker Compose 실행 명령은 아직 제공하지 않습니다.
 
 ## 폴더
 

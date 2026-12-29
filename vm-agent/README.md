@@ -1,6 +1,6 @@
 # VMware 호스트 에이전트
 
-주 담당: @harold820. 백엔드 계약은 @taehyeon-git과 맞추고 VM 준비는 @iamgyun과 협업합니다. 에이전트는 체험 VM 내부가 아니라 **VMware를 실행하는 Windows 호스트 PC**에서 실행합니다. `agent.py`는 이슈 #6의 고정 VM 초기화·상태 조회를 구현합니다. 백엔드 사용권 상태 전이와 이미 열린 WebSocket 종료는 #7에서 연결합니다.
+주 담당: @harold820. 백엔드 계약은 @taehyeon-git과 맞추고 VM 준비는 @iamgyun과 협업합니다. 에이전트는 체험 VM 내부가 아니라 **VMware를 실행하는 Windows 호스트 PC**에서 실행합니다. `agent.py`는 이슈 #6의 고정 VM 초기화·상태 조회를 구현합니다. #7의 [백엔드 수명 관리](../backend/README.md)가 화면 연결 종료를 확인한 뒤 이 API를 호출하고, 같은 작업 ID의 성공을 확인한 뒤 다음 참가자를 허용합니다.
 
 체험 VM과 `clean` 스냅샷의 준비·검증 절차는 [이슈 #3 기준 상태 문서](../docs/vm-clean-baseline.md)를 따릅니다. [읽기 전용 점검 도우미](Test-CleanVmBaseline.ps1)는 VM 설정과 스냅샷 메타데이터를 확인하며, 실제 복원 검증은 Workstation에서 수행합니다.
 

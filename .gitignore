@@ -38,6 +38,7 @@ logs/
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
+*.runtime.lock
 
 # VMware artifacts: keep on the VM host
 *.vmx

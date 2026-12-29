@@ -97,6 +97,7 @@ def require_desktop_lease(
         or experience.status != "ACTIVE"
         or experience.expires_at is None
         or experience.expires_at <= now
+        or (experience.disconnect_deadline is not None and experience.disconnect_deadline <= now)
     ):
         raise ApiError(403, "DESKTOP_FORBIDDEN", "현재 체험의 화면에 접근할 수 없습니다.")
     return experience
