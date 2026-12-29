@@ -198,7 +198,9 @@ class AgentTests(unittest.TestCase):
                 second_config = agent_module.Config.from_env()
         finally:
             os.chdir(original_cwd)
-        self.assertEqual(first_config.db_path, root / "state" / "host-agent.sqlite3")
+        self.assertEqual(
+            first_config.db_path, (root / "state" / "host-agent.sqlite3").resolve()
+        )
         self.assertEqual(second_config.db_path, first_config.db_path)
 
         vmrun = FakeVmrun()
