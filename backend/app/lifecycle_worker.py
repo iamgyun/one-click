@@ -9,6 +9,9 @@ async def run_lifecycle(state, stopping: asyncio.Event) -> None:
     while not stopping.is_set():
         state.lifecycle_wakeup.clear()
         try:
+            await state.desktop_registry.flush_disconnects(
+                state.engine, state.settings.reconnect_grace_seconds
+            )
             status = await asyncio.to_thread(state.lifecycle_service.snapshot_state)
             drained = await state.desktop_registry.drain() if status != "ACTIVE" else False
             await asyncio.to_thread(state.lifecycle_service.step, screens_drained=drained)

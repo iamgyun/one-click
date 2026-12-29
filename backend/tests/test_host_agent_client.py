@@ -136,6 +136,101 @@ def test_agent_contract_and_authentication_without_proxy_environment(monkeypatch
         assert json.loads(requests[1][3]) == {"operation_id": operation_id}
 
 
+@pytest.mark.parametrize("endpoint", ["health", "operation"])
+@pytest.mark.parametrize("framing", ["fixed", "chunked", "incomplete-chunk"])
+def test_complete_json_with_truncated_http_framing_fails_closed(endpoint, framing):
+    operation_id = str(uuid4())
+    payload = (
+        HEALTH
+        if endpoint == "health"
+        else {"operation_id": operation_id, "status": "SUCCEEDED", "ready": True}
+    )
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+
+    def respond(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        if framing == "fixed":
+            handler.send_header("Content-Length", str(len(raw) + 2))
+        else:
+            handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        if framing == "fixed":
+            handler.wfile.write(raw)
+        elif framing == "chunked":
+            # A complete data chunk without the required terminating zero chunk.
+            handler.wfile.write(f"{len(raw):x}\r\n".encode() + raw + b"\r\n")
+        else:
+            handler.wfile.write(f"{len(raw) + 2:x}\r\n".encode() + raw)
+        handler.close_connection = True
+
+    with http_agent(respond) as (settings, _):
+        client = HostAgentClient(settings)
+        with pytest.raises(AgentUnavailable):
+            client.health() if endpoint == "health" else client.operation(operation_id)
+
+
+@pytest.mark.parametrize("endpoint", ["health", "operation"])
+@pytest.mark.parametrize("framing", ["fixed", "chunked"])
+def test_complete_fixed_length_and_chunked_responses_are_accepted(endpoint, framing):
+    operation_id = str(uuid4())
+    payload = (
+        HEALTH
+        if endpoint == "health"
+        else {"operation_id": operation_id, "status": "SUCCEEDED", "ready": True}
+    )
+    raw = json.dumps(payload).encode()
+
+    def respond(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        if framing == "fixed":
+            handler.send_header("Content-Length", str(len(raw)))
+        else:
+            handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        if framing == "fixed":
+            handler.wfile.write(raw)
+        else:
+            handler.wfile.write(f"{len(raw):x}\r\n".encode() + raw + b"\r\n0\r\n\r\n")
+
+    with http_agent(respond) as (settings, _):
+        client = HostAgentClient(settings)
+        result = client.health() if endpoint == "health" else client.operation(operation_id)
+        assert result == payload
+
+
+@pytest.mark.parametrize(
+    "framing", ["duplicate-length", "length-and-chunked", "unsupported-coding", "duplicate-coding"]
+)
+def test_ambiguous_or_unsupported_http_framing_fails_closed(framing):
+    raw = json.dumps(HEALTH).encode()
+
+    def respond(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        if framing in {"duplicate-length", "length-and-chunked"}:
+            handler.send_header("Content-Length", str(len(raw)))
+        if framing == "duplicate-length":
+            handler.send_header("Content-Length", str(len(raw)))
+        elif framing == "length-and-chunked":
+            handler.send_header("Transfer-Encoding", "chunked")
+        elif framing == "unsupported-coding":
+            handler.send_header("Transfer-Encoding", "identity")
+        else:
+            handler.send_header("Transfer-Encoding", "chunked")
+            handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        if framing == "length-and-chunked":
+            handler.wfile.write(f"{len(raw):x}\r\n".encode() + raw + b"\r\n0\r\n\r\n")
+        else:
+            handler.wfile.write(raw)
+
+    with http_agent(respond) as (settings, _):
+        with pytest.raises(AgentUnavailable):
+            HostAgentClient(settings).health()
+
+
 @pytest.mark.parametrize(
     "payload",
     [

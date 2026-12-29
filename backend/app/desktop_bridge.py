@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.websockets import WebSocketDisconnect
 
@@ -32,6 +33,11 @@ class DesktopConnection:
     done: asyncio.Event = field(default_factory=asyncio.Event)
     tcp_closed: bool = False
     websocket_closed: bool = False
+    disconnected_at: int | None = None
+
+    def mark_disconnected(self) -> None:
+        if self.disconnected_at is None:
+            self.disconnected_at = timestamp()
 
     @property
     def drained(self) -> bool:
@@ -43,6 +49,8 @@ class DesktopRegistry:
         self.blocked = True
         self.connection: DesktopConnection | None = None
         self.lock = asyncio.Lock()
+        self.presence_lock = asyncio.Lock()
+        self.pending_disconnects: dict[str, int] = {}
 
     async def _stop(self, connection: DesktopConnection) -> bool:
         connection.stop.set()
@@ -77,8 +85,56 @@ class DesktopRegistry:
         async with self.lock:
             self.blocked = False
 
+    async def _flush_disconnects(self, engine, grace: int) -> bool:
+        for lease_id, disconnected_at in list(self.pending_disconnects.items()):
+            try:
+                await asyncio.to_thread(
+                    connection_presence,
+                    engine,
+                    lease_id,
+                    False,
+                    grace,
+                    disconnected_at=disconnected_at,
+                )
+            except (SQLAlchemyError, ApiError) as exc:
+                # Retain the original instant, including after the transport is drained.
+                logger.warning("Desktop disconnect persistence deferred (%s)", type(exc).__name__)
+                return False
+            if self.pending_disconnects.get(lease_id) == disconnected_at:
+                del self.pending_disconnects[lease_id]
+        return True
 
-def connection_presence(engine, lease_id: str, connected: bool, grace: int) -> None:
+    async def flush_disconnects(self, engine, grace: int) -> bool:
+        async with self.presence_lock:
+            return await self._flush_disconnects(engine, grace)
+
+    async def connect(self, connection: DesktopConnection, engine, grace: int) -> bool:
+        async with self.presence_lock:
+            # A reconnect must observe any prior disconnect before clearing its deadline.
+            if not await self._flush_disconnects(engine, grace):
+                raise ApiError(503, "DATABASE_UNAVAILABLE", "잠시 후 다시 시도해 주세요.")
+            if (
+                self.connection is not connection
+                or connection.stop.is_set()
+                or connection.disconnected_at is not None
+            ):
+                return False
+            await asyncio.to_thread(connection_presence, engine, connection.lease_id, True, grace)
+            return True
+
+    async def disconnect(self, connection: DesktopConnection, engine, grace: int) -> None:
+        connection.mark_disconnected()
+        # attach waits for done, so an old handler cannot queue a write after replacement.
+        if self.connection is not connection:
+            return
+        previous = self.pending_disconnects.get(connection.lease_id, connection.disconnected_at)
+        self.pending_disconnects[connection.lease_id] = min(previous, connection.disconnected_at)
+        await self.flush_disconnects(engine, grace)
+
+
+def connection_presence(
+    engine, lease_id: str, connected: bool, grace: int, *, disconnected_at: int | None = None
+) -> None:
     with write_session(engine) as db:
         slot = db.get(VmSlot, 1)
         experience = (
@@ -107,7 +163,9 @@ def connection_presence(engine, lease_id: str, connected: bool, grace: int) -> N
             experience.disconnect_deadline = None
         elif current and experience.disconnect_deadline is None:
             # A failed reconnect must not move an already-expired grace deadline.
-            experience.disconnect_deadline = timestamp() + grace
+            experience.disconnect_deadline = (
+                timestamp() if disconnected_at is None else disconnected_at
+            ) + grace
 
 
 def check_socket(websocket: WebSocket, lease_id: str) -> None:
@@ -129,13 +187,14 @@ async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -
             return
         # The DB may have changed while connecting to VNC.
         await asyncio.to_thread(check_socket, websocket, connection.lease_id)
-        await asyncio.to_thread(
-            connection_presence,
-            websocket.app.state.engine,
-            connection.lease_id,
-            True,
-            settings.reconnect_grace_seconds,
-        )
+        if not await finish_critical(
+            websocket.app.state.desktop_registry.connect(
+                connection, websocket.app.state.engine, settings.reconnect_grace_seconds
+            ),
+            on_cancel=connection.mark_disconnected,
+            propagate_cancel=True,
+        ):
+            return
         if connection.stop.is_set():
             return
         protocols = websocket.scope.get("subprotocols", [])
@@ -179,18 +238,26 @@ async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -
     except Exception as exc:
         logger.info("Desktop stream closed (%s)", type(exc).__name__)
     finally:
+        connection.mark_disconnected()
         await finish_critical(close_transport(websocket, connection, writer, tasks))
 
 
-async def finish_critical(awaitable):
+async def finish_critical(awaitable, *, on_cancel=None, propagate_cancel=False):
     """Finish bounded resource/DB cleanup even if the request task is cancelled."""
     task = asyncio.create_task(awaitable)
+    cancelled = False
     while not task.done():
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError:
+            cancelled = True
+            if on_cancel is not None:
+                on_cancel()
             continue
-    return task.result()
+    result = task.result()
+    if cancelled and propagate_cancel:
+        raise asyncio.CancelledError
+    return result
 
 
 def consume_result(task: asyncio.Task) -> None:
@@ -218,7 +285,11 @@ async def close_transport(websocket, connection, writer, tasks) -> None:
     connection.tcp_closed = writer is None
     if writer is not None:
         closing = None
+        transport_socket = None
         try:
+            if hasattr(writer, "get_extra_info"):
+                # Retain the socket: asyncio may clear transport metadata after connection_lost.
+                transport_socket = writer.get_extra_info("socket")
             writer.close()
             closing = asyncio.create_task(writer.wait_closed())
             connection.tcp_closed = await completed(closing, TCP_CLOSE_TIMEOUT)
@@ -229,6 +300,10 @@ async def close_transport(websocket, connection, writer, tasks) -> None:
         except AttributeError, OSError, RuntimeError:
             connection.tcp_closed = False
         finally:
+            if transport_socket is not None:
+                with suppress(OSError):
+                    # RST may make wait_closed raise even though the OS handle is gone.
+                    connection.tcp_closed |= transport_socket.fileno() == -1
             if closing is not None and not closing.done():
                 closing.cancel()
                 closing.add_done_callback(consume_result)
@@ -263,11 +338,9 @@ async def desktop_socket(websocket: WebSocket):
             # Signal only after both TCP and WebSocket sides have finished closing.
             try:
                 await finish_critical(
-                    asyncio.to_thread(
-                        connection_presence,
+                    state.desktop_registry.disconnect(
+                        connection,
                         state.engine,
-                        connection.lease_id,
-                        False,
                         state.settings.reconnect_grace_seconds,
                     )
                 )

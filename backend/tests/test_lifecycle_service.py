@@ -216,6 +216,99 @@ def test_failed_reset_never_makes_vm_assignable_and_requires_explicit_retry(
     assert err.value.code == "RESET_NOT_FAILED"
 
 
+@pytest.mark.parametrize("reply_stage", ["submit", "poll"])
+@pytest.mark.parametrize(
+    "error_code",
+    [
+        "AGENT_RESTARTED",
+        "AGENT_STOPPED",
+        "JOURNAL_UNAVAILABLE",
+        "JOURNAL_WRITE_FAILED",
+        "READY_TIMEOUT",
+        "RESET_FAILED",
+        "VMRUN_FAILED",
+        "VMRUN_TIMEOUT",
+        "VMRUN_UNAVAILABLE",
+        "VNC_CLIENTS_ACTIVE",
+        "VNC_OWNER_UNVERIFIED",
+        "VNC_PROBE_UNAVAILABLE",
+        "WORKER_UNAVAILABLE",
+    ],
+)
+def test_failed_reset_preserves_known_agent_failure_code(lifecycle, reply_stage, error_code):
+    engine, _, _, agent, service = lifecycle
+    service.recover()
+    if reply_stage == "poll":
+        service.step(screens_drained=True)
+    operation_id = operation_for(engine)[1]
+
+    def failed_reply(requested_id):
+        assert requested_id == operation_id
+        return {
+            "operation_id": requested_id,
+            "status": "FAILED",
+            "ready": False,
+            "error": error_code,
+        }
+
+    if reply_stage == "submit":
+        agent.reset = failed_reply
+    else:
+        agent.operation = failed_reply
+    service.step(screens_drained=True)
+    assert operation_for(engine) == ("ERROR", operation_id, "FAILED", error_code)
+    assert len(error_code) <= LifecycleOperation.__table__.c.error_code.type.length
+
+
+@pytest.mark.parametrize("reply_stage", ["submit", "poll"])
+@pytest.mark.parametrize(
+    "error_fields",
+    [
+        {},
+        {"error": None},
+        {"error": "FUTURE_AGENT_FAILURE"},
+        {"error": "X" * 49},
+        {"error": "VM_SNAPSHOT_MISSING"},
+        {"error": "vmrun failed at C:/private/secret.vmx with password=secret"},
+        {"error": "VMRUN_TIMEOUT\nprivate output"},
+        {"error": ["VMRUN_TIMEOUT"]},
+        {"error": {"code": "VMRUN_TIMEOUT"}},
+    ],
+    ids=[
+        "missing",
+        "null",
+        "unknown",
+        "overlength",
+        "startup-only",
+        "raw-output",
+        "multiline",
+        "list",
+        "object",
+    ],
+)
+def test_failed_reset_replaces_unrecognized_agent_error(lifecycle, reply_stage, error_fields):
+    engine, _, _, agent, service = lifecycle
+    service.recover()
+    if reply_stage == "poll":
+        service.step(screens_drained=True)
+    operation_id = operation_for(engine)[1]
+
+    def failed_reply(requested_id):
+        return {
+            "operation_id": requested_id,
+            "status": "FAILED",
+            "ready": False,
+            **error_fields,
+        }
+
+    if reply_stage == "submit":
+        agent.reset = failed_reply
+    else:
+        agent.operation = failed_reply
+    service.step(screens_drained=True)
+    assert operation_for(engine) == ("ERROR", operation_id, "FAILED", "RESET_FAILED")
+
+
 def test_reset_deadline_after_network_response_fails_closed(lifecycle):
     engine, _, clock, agent, service = lifecycle
     service.recover()

@@ -20,6 +20,26 @@ from app.models import (
 )
 from app.session_service import write_session
 
+# Fixed failure codes emitted by the host agent's reset-operation journal.
+# Keep raw agent output out of the database and within error_code's 48 characters.
+_AGENT_RESET_FAILURE_CODES = frozenset(
+    {
+        "AGENT_RESTARTED",
+        "AGENT_STOPPED",
+        "JOURNAL_UNAVAILABLE",
+        "JOURNAL_WRITE_FAILED",
+        "READY_TIMEOUT",
+        "RESET_FAILED",
+        "VMRUN_FAILED",
+        "VMRUN_TIMEOUT",
+        "VMRUN_UNAVAILABLE",
+        "VNC_CLIENTS_ACTIVE",
+        "VNC_OWNER_UNVERIFIED",
+        "VNC_PROBE_UNAVAILABLE",
+        "WORKER_UNAVAILABLE",
+    }
+)
+
 
 class Agent(Protocol):
     def health(self) -> dict: ...
@@ -268,7 +288,10 @@ class LifecycleService:
             ):
                 self._fail(slot, operation, "AGENT_INVALID_RESPONSE")
             elif response["status"] == "FAILED":
-                self._fail(slot, operation, "RESET_FAILED")
+                error_code = response.get("error")
+                if not isinstance(error_code, str) or error_code not in _AGENT_RESET_FAILURE_CODES:
+                    error_code = "RESET_FAILED"
+                self._fail(slot, operation, error_code)
             elif response["status"] == "SUCCEEDED":
                 if response["ready"] is not True:
                     self._fail(slot, operation, "RESET_NOT_READY")

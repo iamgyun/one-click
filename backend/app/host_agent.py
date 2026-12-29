@@ -131,8 +131,19 @@ class HostAgentClient:
                 size = response.getheader("Content-Length")
                 if size is not None and (not size.isdecimal() or int(size) > MAX_RESPONSE_BYTES):
                     raise AgentUnavailable()
+                transfer_encoding = response.getheader("Transfer-Encoding")
+                if transfer_encoding is not None and (
+                    size is not None or transfer_encoding.strip().lower() != "chunked"
+                ):
+                    raise AgentUnavailable()
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(raw) > MAX_RESPONSE_BYTES or time.monotonic() >= deadline:
+            # Bounded read(amt) can return a short body on EOF without raising
+            # IncompleteRead, even when Content-Length promised more bytes.
+            if (
+                len(raw) > MAX_RESPONSE_BYTES
+                or (size is not None and len(raw) != int(size))
+                or time.monotonic() >= deadline
+            ):
                 raise AgentUnavailable()
             result = json.loads(raw, object_pairs_hook=_unique_object)
             if not isinstance(result, dict):
