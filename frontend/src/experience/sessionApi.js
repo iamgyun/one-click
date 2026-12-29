@@ -1,0 +1,59 @@
+export async function request(path, { method = 'GET', csrfToken, key, body } = {}) {
+  const headers = {};
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+  if (key) headers['Idempotency-Key'] = key;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: JSON.stringify(body),
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10000),
+    redirect: 'error',
+  });
+  const contentType = response.headers.get('content-type') || '';
+  const data = contentType.includes('application/json')
+    ? await response.json().catch(() => null)
+    : null;
+
+  if (response.status === 204 && path === '/api/session/end') return null;
+  if (!response.ok || !data || typeof data !== 'object' || Array.isArray(data)) {
+    const error = new Error(`Request failed (${response.status})`);
+    error.status = response.status;
+    error.code = data?.error?.code || (!data ? 'INVALID_RESPONSE' : undefined);
+    throw error;
+  }
+  return data;
+}
+
+export async function fetchSession() {
+  const [availability, current] = await Promise.all([
+    request('/api/availability'),
+    request('/api/session/current'),
+  ]);
+  const { session } = current;
+  if (typeof availability.available !== 'boolean' ||
+      (session !== null && (!session?.lease_id || !session.status))) {
+    throw new Error('Invalid session state');
+  }
+
+  const serverTime = Date.parse(current.server_time);
+  if (session?.status === 'ACTIVE' && !Number.isFinite(serverTime)) {
+    throw new Error('Missing server time');
+  }
+  return { availability, session, serverTime };
+}
+
+export async function fetchResult() {
+  try {
+    const { result } = await request('/api/session/result');
+    return { supported: true, result: result ?? null };
+  } catch (error) {
+    // Older servers have no result endpoint. A pending result can be polled again.
+    if (error.status === 404 || error.status === 405) return { supported: false, result: null };
+    if (error.code === 'RESULT_PENDING') return { supported: true, result: null };
+    throw error;
+  }
+}

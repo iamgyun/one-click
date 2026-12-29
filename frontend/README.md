@@ -8,6 +8,24 @@ ONECLICK의 보안 체험을 소개하는 웹 화면입니다. React와 Vite를 
 
 헤더에서 영어와 한국어를 선택할 수 있습니다. 언어 메뉴는 키보드로도 조작할 수 있고, 선택한 언어는 브라우저에 저장됩니다. 기본 언어는 영어입니다.
 
+## 체험 화면
+
+시작 화면에서 `체험 시작하기`를 누르면 키 입력 기록 수집·이용 안내가 표시됩니다. 체크박스를 직접 선택하고 `동의하고 계속하기`를 눌러야 체험 화면(`/#experience`)으로 이동합니다. 왼쪽 위 ONECLICK 로고나 `홈으로 돌아가기`를 누르면 시작 화면으로 돌아갑니다.
+
+체험 화면은 [팀원 포크의 프론트엔드](https://github.com/iamgyun/one-click/tree/cd9a9b84832b4170317c3871e4ef7c0ca50df0f2/frontend/src/experience)를 기반으로 합니다. `VM 체험 시작`을 누르면 같은 안내를 다시 확인하고 별도로 동의합니다. 실제 체험에는 같은 출처의 [세션 API](../docs/api.md)와 noVNC용 WebSocket 중계가 필요합니다. 로컬 앱은 팀원 테스트 도메인으로 요청을 보내지 않습니다.
+
+- 약 4초마다 VM 상태와 내 사용권을 확인합니다. VM이 `READY`이고 배정 가능할 때만 시작할 수 있습니다. 다른 참가자가 사용 중이면 예약 없이 자동 갱신하며 서버 연결 실패 시 `다시 확인`을 표시합니다.
+- 내 사용권이 `PREPARING`이면 대기합니다. `ACTIVE`이면 서버 시각과 만료 시각으로 남은 시간을 계산하고 화면에 연결합니다. 종료 요청이나 시간 만료 시 화면 입력을 중지하며 `RESETTING` 동안 시작 버튼을 숨깁니다.
+- 결과는 기록 완료·중단·복원 실패로 구분합니다. 결과 API가 없으면 기록 완료를 표시하지 않습니다. 현재 백엔드는 새 DB에서 `RESETTING`으로 시작합니다. 호스트 준비 확인, 화면 중계, 종료·자동 복원 및 결과 API는 [후속 작업](../docs/api.md)입니다.
+
+처음 접속했을 때 서버가 `RESETTING`이면 VM 연결 대기를 표시합니다. 체험 후 복원 중에는 현재 탭의 `sessionStorage`에 복원 표시 여부만 저장합니다. 새로고침 후 서버가 계속 `RESETTING`이면 복원 안내를 유지합니다.
+
+VM 화면은 PC에서 16:9(최소 높이 360px), 767px 이하에서 카드 너비에 맞춘 4:3으로 배치합니다. 실습 안내는 PC에서 VM 카드 상단에, 모바일에서 조작 패널에 표시합니다. noVNC가 화면 전체를 비율에 맞춰 축소하고, 타이머와 조작 버튼은 화면 밖에 둡니다. 모바일 주요 버튼은 전체 너비, 최소 높이 44px입니다. 상태별 문구와 터치 안내는 [번역 파일](src/shared/translations.js), 색상·간격·글꼴·포커스 기준은 [체험 스타일](src/experience/styles.css)에서 관리합니다.
+
+동의 상태는 현재 탭의 `sessionStorage`에 유지하여 새로고침하면 다시 묻지 않습니다. VM 연결 동의는 해당 `lease_id`에만 적용하며, 다른 체험에는 재사용하지 않습니다. 홈 복귀·진입 동의 거부 시 두 동의를 초기화하고, VM 종료·현재 세션 종료 확인 시에는 VM 연결 동의를 초기화합니다. 새 동의창의 체크박스는 항상 미선택으로 시작합니다. 브라우저 저장소를 사용할 수 없으면 메모리에서만 유지하여 새로고침 시 다시 확인합니다. 동의 범위·내용 변경 시 [탭 세션 관리 파일](src/shared/tabSession.js)의 저장 키 버전도 변경합니다.
+
+`동의하지 않음`이나 Escape로 안내를 닫을 수 있습니다. 이 구현은 동의 화면과 프론트엔드 진입 제어 범위이며, 서버 측 동의 저장·입력 수집 중지·종료 후 기록 삭제는 연동되어 있지 않습니다. 안내의 보유기간을 실제 운영에서 보장하려면 서버·VM 쪽 구현과 검증이 필요합니다.
+
 ## 로컬 실행
 
 Node.js 20.19 이상(20.x) 또는 22.12 이상과 npm이 필요합니다. 저장소 루트에서 아래 명령을 실행하면 `package-lock.json`에 맞춰 패키지를 설치하고 개발 서버를 엽니다.
@@ -18,13 +36,24 @@ npm ci
 npm run dev
 ```
 
-[로컬 시작 화면](http://127.0.0.1:5173/)에서 확인할 수 있습니다.
+기본 포트는 5173입니다. TEST가 5173을 쓰면 본 프로젝트는 [5174](http://127.0.0.1:5174/)에서 실행합니다. Vite가 `/api/`와 `/ws/desktop` 요청을 127.0.0.1:8000으로 전달합니다. [백엔드 설치 및 DB 준비](../backend/README.md) 후 터미널 두 개에서 각각 실행합니다.
+
+```bash
+# backend/ (macOS, 로컬 HTTP 전용)
+PUBLIC_ORIGIN=http://127.0.0.1:5174 COOKIE_SECURE=false .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# frontend/
+./node_modules/.bin/vite --host 127.0.0.1 --port 5174 --strictPort
+```
+
+다른 포트를 사용하면 백엔드의 `PUBLIC_ORIGIN`도 접속 주소와 일치시킵니다.
 
 ## 빌드 및 미리보기
 
 `frontend/` 폴더에서 실행합니다.
 
 ```bash
+node --test tests/experience.test.mjs
 npm run build
 npm run preview
 ```
@@ -38,5 +67,8 @@ npm run preview
 ## 폴더 구조
 
 - [`src/shared/home/`](src/shared/home/) — 공통 시작 화면과 스타일
+- [`ExperiencePage.jsx`](src/experience/ExperiencePage.jsx) — 체험 화면과 상태별 버튼
+- [`useSession.js`](src/experience/useSession.js), [`sessionApi.js`](src/experience/sessionApi.js) — 세션 갱신, 타이머, 시작·종료 요청 및 응답 검증
+- [`Desktop.jsx`](src/experience/Desktop.jsx) — VM 화면에 연결할 때 noVNC를 불러오고 연결과 재시도를 관리
 - [`src/shared/LanguageSwitcher.jsx`](src/shared/LanguageSwitcher.jsx), [`src/shared/translations.js`](src/shared/translations.js) — 언어 선택과 번역
 - [`src/pc/home/`](src/pc/home/), [`src/mobile/home/`](src/mobile/home/) — 화면 너비별 시작 화면 스타일. 모바일 스타일은 767px 이하에서 적용됩니다.
