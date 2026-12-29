@@ -6,9 +6,9 @@ const PAGE_ORIGIN = 'https://one-click-lcf.pages.dev';
 const FUNNEL_ORIGIN = 'https://cosmohack.tail1234.ts.net';
 const SECRET = 'local-test-secret-that-is-at-least-32-characters';
 
-function context(path, { method = 'GET', headers = {}, body, env = {} } = {}) {
+function context(path, { method = 'GET', headers = {}, body, duplex, env = {} } = {}) {
   return {
-    request: new Request(`${PAGE_ORIGIN}${path}`, { method, headers, body }),
+    request: new Request(`${PAGE_ORIGIN}${path}`, { method, headers, body, duplex }),
     env: {
       UPSTREAM_ORIGIN: FUNNEL_ORIGIN,
       ORIGIN_SHARED_SECRET: SECRET,
@@ -148,6 +148,93 @@ test('oversized API bodies and upstream redirects are blocked', async () => {
     }));
   assert.equal(redirect.status, 502);
   assert.equal(redirect.headers.get('location'), null);
+});
+
+test('streaming POST stops at the 1MiB limit without reading the remaining chunks', async () => {
+  for (const extraHeaders of [{}, { 'Content-Length': '1' }]) {
+    let pulled = 0;
+    let cancelled = false;
+    let upstreamCalls = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(256 * 1024));
+        if (pulled === 16) controller.close();
+      },
+      cancel() { cancelled = true; },
+    });
+    const result = await proxyRequest(context('/api/session/start', {
+      method: 'POST',
+      headers: { Origin: PAGE_ORIGIN, ...extraHeaders },
+      body: stream,
+      duplex: 'half',
+    }), 'api', () => { upstreamCalls += 1; });
+    assert.equal(result.status, 413);
+    assert.equal((await result.json()).error.code, 'PAYLOAD_TOO_LARGE');
+    assert.equal(upstreamCalls, 0);
+    assert.equal(cancelled, true);
+    assert.ok(pulled < 16, `read all ${pulled} chunks before rejecting`);
+  }
+});
+
+test('streaming POST forwards every byte when under the 1MiB limit', async () => {
+  const pieces = [Uint8Array.of(0, 1, 255), Uint8Array.of(42, 43, 44, 45)];
+  const expected = Uint8Array.from(pieces.flatMap(piece => [...piece]));
+  let index = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (index === pieces.length) controller.close();
+      else controller.enqueue(pieces[index++]);
+    },
+  });
+  const result = await proxyRequest(context('/api/session/start', {
+    method: 'POST', headers: { Origin: PAGE_ORIGIN }, body: stream, duplex: 'half',
+  }), 'api', async (_target, init) => {
+    assert.deepEqual(new Uint8Array(init.body), expected);
+    return Response.json({ ok: true });
+  });
+  assert.equal(result.status, 200);
+});
+
+test('a streaming POST of exactly 1MiB is accepted', async () => {
+  const chunk = new Uint8Array(256 * 1024).fill(7);
+  let count = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (count === 4) controller.close();
+      else { controller.enqueue(chunk); count += 1; }
+    },
+  });
+  const result = await proxyRequest(context('/api/session/start', {
+    method: 'POST', headers: { Origin: PAGE_ORIGIN }, body: stream, duplex: 'half',
+  }), 'api', async (_target, init) => {
+    assert.equal(init.body.byteLength, 1024 * 1024);
+    assert.equal(new Uint8Array(init.body)[1024 * 1024 - 1], 7);
+    return Response.json({ ok: true });
+  });
+  assert.equal(result.status, 200);
+});
+
+test('a POST without a body forwards an empty body', async () => {
+  const result = await proxyRequest(context('/api/browser-session', {
+    method: 'POST', headers: { Origin: PAGE_ORIGIN },
+  }), 'api', async (_target, init) => {
+    assert.equal(init.body.byteLength, 0);
+    return Response.json({ csrf_token: 'ok' });
+  });
+  assert.equal(result.status, 200);
+});
+
+test('failed stream cancellation still returns the known 413 error', async () => {
+  const stream = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(1024 * 1024 + 1)); },
+    cancel() { throw new Error('cancel failed'); },
+  });
+  const result = await proxyRequest(context('/api/session/start', {
+    method: 'POST', headers: { Origin: PAGE_ORIGIN }, body: stream, duplex: 'half',
+  }), 'api', () => { throw new Error('must not fetch'); });
+  assert.equal(result.status, 413);
+  assert.equal((await result.json()).error.code, 'PAYLOAD_TOO_LARGE');
 });
 
 test('desktop WebSocket preserves authentication and passes through only 101', async () => {

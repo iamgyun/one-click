@@ -63,6 +63,42 @@ function copyHeaders(source, names) {
   return headers;
 }
 
+async function readBoundedBody(request) {
+  const reader = request.body?.getReader();
+  if (!reader) return new ArrayBuffer(0);
+
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > MAX_API_BODY_BYTES) {
+        // Stop the source before it produces the rest of an oversized upload.
+        // A failed cancellation does not turn a known 413 into a 502.
+        try {
+          await reader.cancel();
+        } catch {
+          // The body may already have closed while cancellation was pending.
+        }
+        return null;
+      }
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body.buffer;
+}
+
 function apiResponse(upstream, method) {
   // No upstream Location or hop-by-hop headers reach the browser. In
   // particular, a redirect must not reveal or navigate to the Funnel URL.
@@ -149,8 +185,8 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
       if (Number.isFinite(declaredLength) && declaredLength > MAX_API_BODY_BYTES) {
         return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
       }
-      body = await request.arrayBuffer();
-      if (body.byteLength > MAX_API_BODY_BYTES) {
+      body = await readBoundedBody(request);
+      if (body === null) {
         return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
       }
     }
