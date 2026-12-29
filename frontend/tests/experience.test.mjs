@@ -91,12 +91,28 @@ test('Korean and English provide state labels, next steps and touch instructions
   }
 });
 
-test('the active screen follows the VM resolution and restores placeholder sizing on cleanup', t => {
+test('the 1024×768 desktop fits a 1280×720 window and adapts to toolbar and resolution changes', t => {
   const canvas = { width: 1024, height: 768 };
-  const screen = { querySelector: () => canvas, style: {} };
-  let resize;
+  const toolbar = { offsetHeight: 52 };
+  const stage = {
+    style: {}, clientTop: 1, clientLeft: 1,
+    querySelector: () => toolbar,
+    getBoundingClientRect: () => ({ top: -100, bottom: 604 }),
+    scrollIntoView: t.mock.fn(),
+  };
+  const screen = { parentElement: stage, querySelector: () => canvas, style: {} };
+  let resize, toolbarResize, frame;
   const disconnect = t.mock.fn();
-  const original = globalThis.MutationObserver;
+  globalThis.window = Object.assign(new EventTarget(), {
+    innerWidth: 1280, innerHeight: 720,
+    requestAnimationFrame(callback) { frame = callback; return 1; },
+    cancelAnimationFrame() { frame = null; },
+  });
+  globalThis.ResizeObserver = class {
+    constructor(callback) { toolbarResize = callback; }
+    observe(target) { assert.equal(target, toolbar); }
+    disconnect = disconnect;
+  };
   globalThis.MutationObserver = class {
     constructor(callback) { resize = callback; }
     observe(target, options) {
@@ -105,18 +121,42 @@ test('the active screen follows the VM resolution and restores placeholder sizin
     }
     disconnect = disconnect;
   };
-  t.after(() => { globalThis.MutationObserver = original; });
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.MutationObserver;
+    delete globalThis.ResizeObserver;
+  });
 
   const stop = fitDesktop(screen);
+  assert.equal(stage.style.maxWidth, '868px');
   assert.deepEqual(screen.style, { aspectRatio: '1024 / 768', minHeight: '0' });
+  assert.equal(stage.scrollIntoView.mock.callCount(), 1);
+  stage.getBoundingClientRect = () => ({ top: 8, bottom: 712 });
+  toolbar.offsetHeight = 70;
+  toolbarResize();
+  frame();
+  assert.equal(stage.style.maxWidth, '844px');
+  window.innerHeight = 600;
+  window.dispatchEvent(new Event('resize'));
+  stage.getBoundingClientRect = () => ({ top: 8, bottom: 592 });
+  frame();
+  assert.equal(stage.style.maxWidth, '684px');
+  assert.equal(stage.scrollIntoView.mock.callCount(), 1);
   canvas.height = 0;
   resize();
+  frame();
   assert.equal(screen.style.aspectRatio, '1024 / 768');
   Object.assign(canvas, { width: 1280, height: 720 });
   resize();
+  frame();
   assert.equal(screen.style.aspectRatio, '1280 / 720');
+  assert.equal(stage.style.maxWidth, '912px');
+  resize();
   stop();
-  assert.equal(disconnect.mock.callCount(), 1);
+  window.dispatchEvent(new Event('resize'));
+  assert.equal(frame, null);
+  assert.equal(disconnect.mock.callCount(), 2);
+  assert.equal(stage.style.maxWidth, '');
   assert.deepEqual(screen.style, { aspectRatio: '', minHeight: '' });
 });
 
