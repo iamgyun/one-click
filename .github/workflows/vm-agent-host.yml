@@ -1,0 +1,38 @@
+name: VM host agent
+
+on:
+  pull_request:
+    paths:
+      - "vm-agent/agent.py"
+      - "vm-agent/Test-CosmoVncOwner.ps1"
+      - "vm-agent/tests/test_agent.py"
+      - ".github/workflows/vm-agent-host.yml"
+  push:
+    branches: [main]
+    paths:
+      - "vm-agent/agent.py"
+      - "vm-agent/Test-CosmoVncOwner.ps1"
+      - "vm-agent/tests/test_agent.py"
+      - ".github/workflows/vm-agent-host.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Agent test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Test fixed VM host agent
+        run: python -m unittest discover -s vm-agent/tests -p test_agent.py -v

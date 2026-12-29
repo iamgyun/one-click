@@ -1,8 +1,8 @@
 # API 계약과 구현 상태
 
-현재 구현은 #1의 실행 기반 위에 #5의 익명 인증, 단일 VM 사용권 배정, 화면 접속 검증을 추가합니다. #5의 선행 작업은 [PR #18](https://github.com/taehyeon-git/one-click/pull/18)에서 구현한 #1입니다.
+현재 백엔드는 #1의 실행 기반 위에 #5의 익명 인증, 단일 VM 사용권 배정, 화면 접속 검증을 제공합니다. Windows 호스트 에이전트는 #6의 고정 VM 상태 조회와 초기화 작업을 별도 프로세스로 제공합니다. #5의 선행 작업은 [PR #18](https://github.com/taehyeon-git/one-click/pull/18)에서 구현한 #1입니다.
 
-**아직 연결하지 않은 기능:** 실제 VM 준비 확인과 `ACTIVE` 전환, 종료·자동 초기화·기존 WebSocket 종료(#6·#7), 화면 중계 배포(#4·#15), 결과 저장(#13). 새 DB의 VM은 `RESETTING`이므로 시작 요청은 409입니다. 신뢰할 수 있는 호스트·수명 관리 코드가 준비를 확인한 뒤에만 `READY`로 전환해야 합니다. 공개 상태 변경 API나 자동으로 준비 완료를 가정하는 코드는 없습니다.
+**아직 연결하지 않은 기능:** 에이전트 상태를 백엔드 사용권에 연결하는 실제 VM 준비 확인과 `ACTIVE` 전환, 종료·만료 시 초기화 요청과 기존 WebSocket 종료(#7), 화면 중계 배포(#15), 결과 저장(#13). 새 DB의 VM은 `RESETTING`이므로 시작 요청은 409입니다. 신뢰할 수 있는 수명 관리 코드가 준비를 확인한 뒤에만 `READY`로 전환해야 합니다. 공개 상태 변경 API나 자동으로 준비 완료를 가정하는 코드는 없습니다.
 
 ## 구현된 경로
 
@@ -89,7 +89,7 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 }
 ```
 
-준비 기한은 배정 시 `PREPARATION_TIMEOUT_SECONDS`(기본 60초)로 기록합니다. `PREPARING`에서는 화면 접근을 허용하지 않습니다. `ACTIVE` 전환과 체험 만료 시각 설정은 #6·#7의 신뢰 수명 관리 코드에서 수행해야 합니다.
+준비 기한은 배정 시 `PREPARATION_TIMEOUT_SECONDS`(기본 60초)로 기록합니다. `PREPARING`에서는 화면 접근을 허용하지 않습니다. 에이전트 준비 확인을 백엔드에 연결하는 `ACTIVE` 전환과 체험 만료 시각 설정은 #7의 신뢰 수명 관리 코드에서 수행해야 합니다.
 
 `GET /api/session/current`는 본인이 소유한 현재 VM 포인터의 체험을 반환하며, 없거나 다른 참가자가 사용 중이면 `session: null`입니다. 인증 쿠키가 없으면 null 대신 401입니다. 아직 수명 관리 작업이 연결되지 않았으므로 만료된 체험도 저장된 `ACTIVE` 또는 `PREPARING` 상태로 조회될 수 있습니다. **상태 조회는 화면 접근 허가가 아닙니다.** 화면 인증과 시작 재요청은 서버 시각으로 만료를 별도 검사하고 거부합니다.
 
@@ -155,14 +155,25 @@ UI는 `message` 문구 대신 HTTP 상태와 `error.code`로 분기합니다.
 | 500 | `INTERNAL_ERROR` | 상세를 숨긴 서버 오류 |
 | 503 | `DATABASE_NOT_READY`, `DATABASE_UNAVAILABLE` | DB 준비 실패 또는 잠금 등 일시 사용 불가 |
 
+## 호스트 에이전트 내부 API — #6 구현
+
+호스트 에이전트는 Windows VMware 호스트의 별도 사설/루프백 HTTP 프로세스입니다. **모든 요청**에 `Authorization: Bearer <HOST_AGENT_TOKEN>`이 필요하며, 토큰은 충분히 무작위인 32자 이상의 공백 없는 표시 가능 ASCII입니다. 네트워크·방화벽에서도 지정 백엔드만 에이전트 포트에 접근하도록 제한합니다. 브라우저에 직접 공개하지 않습니다. 모든 응답은 `Cache-Control: no-store`이며 오류는 `{"error":{"code":"...","message":"..."}}` 형식입니다.
+
+| 메서드 | 경로 | 응답 |
+| --- | --- | --- |
+| GET | `/internal/health` | 200: `ok`, `vm_running`, `vnc_ready`, `app_ready`, `vm_ready` 불리언 |
+| POST | `/internal/vm/reset` | 본문 `{"operation_id":"reset_0001"}`. 새 ID는 202, 같은 ID는 기존 작업을 200으로 반환 |
+| GET | `/internal/operations/{operation_id}` | 200: 작업의 `operation_id`, `status`, `ready`, 실패 시 `error` |
+
+작업 ID는 `[A-Za-z0-9_-]{8,128}`이며, `PENDING`·`RUNNING`·`SUCCEEDED`·`FAILED` 중 하나입니다. 같은 ID 재요청은 재실행하지 않고 저장된 상태를 반환합니다. 다른 ID가 진행 중이면 409 `RESET_BUSY`, 없는 ID 조회는 404 `OPERATION_NOT_FOUND`입니다. 잘못된 ID/본문은 400 `INVALID_OPERATION_ID`/`INVALID_REQUEST`, 인증 누락·오류는 401 `UNAUTHORIZED`입니다. `vmrun` 실패·타임아웃, VNC 클라이언트 잔존, 준비 시간 초과는 작업을 `FAILED`로 기록하고 고정된 오류 코드(`VMRUN_FAILED`, `VMRUN_TIMEOUT`, `VNC_CLIENTS_ACTIVE`, `READY_TIMEOUT` 등)로 백엔드가 식별할 수 있게 합니다. VM 전원·고정 VM 소유 VNC 리스너·게스트 앱의 준비 응답이 모두 확인된 경우에만 `SUCCEEDED`와 `ready: true`를 반환합니다.
+
+VMX 경로·스냅샷·명령·준비 확인 URL은 호스트 환경에서 고정하며 요청 본문에서 받지 않습니다. 에이전트의 실패 응답과 작업 상태는 브라우저용 사용권 상태를 자동으로 바꾸지 않습니다. #7 백엔드 수명 관리가 작업을 조회하고 VM을 `READY`/`ACTIVE`로 전환해야 합니다.
+
 ## 후속 API — 미구현
 
 | 메서드 | 경로 | 예정 역할 |
 | --- | --- | --- |
 | POST | `/api/session/end` | 현재 사용권 종료 요청, 기존 연결 정리 및 복원 시작 |
 | GET | `/api/session/result` | 본인 결과 조회 |
-| GET | 에이전트 `/internal/health` | 지정 VM의 관측 상태 |
-| POST | 에이전트 `/internal/vm/reset` | 고정 VM 초기화 작업 생성 |
-| GET | 에이전트 `/internal/operations/{operation_id}` | 초기화 작업 상태 조회 |
 
-종료 요청은 현재 `lease_id`와 요청 키를 검증해 과거 요청이 새 체험을 종료하지 않도록 구현합니다. 에이전트 API는 사설 인터페이스에서 서버 전용 인증을 사용하며 브라우저에 공개하지 않습니다. VM 경로·스냅샷·명령문은 고정 서버 설정을 사용하고, 준비 확인이 끝난 경우에만 복원 성공으로 처리합니다. 결과 문항·점수, 연결 정리, 기록 보관 기간은 후속 이슈에서 확정합니다.
+종료 요청은 현재 `lease_id`와 요청 키를 검증해 과거 요청이 새 체험을 종료하지 않도록 구현합니다. 결과 문항·점수, 연결 정리, 기록 보관 기간은 후속 이슈에서 확정합니다.
