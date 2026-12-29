@@ -231,6 +231,8 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
 
   function confirmConsent() {
     if (needsConsent) {
+      // This is a new, explicit connection choice after a failed end request.
+      setFailure(current => current === 'endFailed' ? null : current);
       setConsentedLeaseId(session.lease_id);
       setConnectionLeaseId(session.lease_id);
     } else {
@@ -239,7 +241,10 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   }
 
   function connectDesktop() {
-    if (phase === 'active' && !needsConsent && csrfToken) setConnectionLeaseId(session.lease_id);
+    if (phase === 'active' && !needsConsent && csrfToken) {
+      setFailure(current => current === 'endFailed' ? null : current);
+      setConnectionLeaseId(session.lease_id);
+    }
   }
 
   return {

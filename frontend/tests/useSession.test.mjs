@@ -181,8 +181,42 @@ test('failed end request leaves an active lease disconnected until an explicit r
   assert.equal(app.storedConnection, null);
   await app.tick(4000);
   assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.state.failure, 'endFailed');
   await app.connect();
   assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.state.failure, null);
+});
+
+test('recording consent reconnection clears a stale end failure after a failed end', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+    '/api/session/end': () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE' } }, { status: 503 }),
+  }, { requiresRecordingConsent: true });
+  assert.equal(app.state.needsConsent, true);
+  await app.confirm();
+  assert.equal(app.state.desktopAllowed, true);
+  await app.end();
+  assert.equal(app.state.failure, 'endFailed');
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.state.needsConsent, true);
+  await app.confirm();
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.state.failure, null);
+});
+
+test('an invalid reconnect action does not clear an unrelated start failure', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE' } }, { status: 503 }),
+  }, { requiresRecordingConsent: false });
+  await app.confirm();
+  assert.equal(app.state.phase, 'available');
+  assert.equal(app.state.failure, 'startFailed');
+  await app.connect();
+  assert.equal(app.state.failure, 'startFailed');
+  assert.equal(app.state.desktopAllowed, false);
 });
 
 for (const seconds of [20, 5]) {
