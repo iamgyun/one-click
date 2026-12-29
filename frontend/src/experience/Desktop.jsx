@@ -1,19 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { request } from './sessionApi.js';
+import { desktopUrl, request } from './sessionApi.js';
 
 const RETRY_DELAYS = [750, 1500, 3000];
-
-function desktopUrl(address, leaseId) {
-  if (!address) return null;
-  const url = new URL(address, window.location.href);
-  if (url.protocol === 'http:') url.protocol = 'ws:';
-  if (url.protocol === 'https:') url.protocol = 'wss:';
-
-  const expectedOrigin = window.location.origin.replace(/^http/, 'ws');
-  if (url.origin !== expectedOrigin || url.username || url.password || url.hash) return null;
-  if (url.pathname !== '/ws/desktop' || url.searchParams.size !== 1) return null;
-  return url.searchParams.get('lease_id') === leaseId ? url.href : null;
-}
 
 export default function Desktop({ leaseId, csrfToken, onConnection }) {
   const targetRef = useRef(null);
@@ -50,7 +38,7 @@ export default function Desktop({ leaseId, csrfToken, onConnection }) {
           }),
         ]);
         if (cancelled || !targetRef.current) return;
-        const url = desktopUrl(access.websocket_url, leaseId);
+        const url = desktopUrl(access.websocket_url, leaseId, window.location);
         if (!url) {
           onConnection('invalidScreenUrl');
           return;

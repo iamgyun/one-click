@@ -28,6 +28,19 @@ export async function request(path, { method = 'GET', csrfToken, key, body } = {
   return data;
 }
 
+export function desktopUrl(address, leaseId, location) {
+  if (!address) return null;
+  const url = new URL(address, location.href);
+  if (url.protocol === 'http:') url.protocol = 'ws:';
+  if (url.protocol === 'https:') url.protocol = 'wss:';
+
+  const expectedOrigin = location.origin.replace(/^http/, 'ws');
+  if (url.origin !== expectedOrigin || url.username || url.password || url.hash) return null;
+  // Safari 16 supports iteration but lacks URLSearchParams.size.
+  if (url.pathname !== '/ws/desktop' || Array.from(url.searchParams).length !== 1) return null;
+  return url.searchParams.get('lease_id') === leaseId ? url.href : null;
+}
+
 export async function fetchSession() {
   // The server clock belongs to /current. Availability may arrive seconds later.
   const [availability, { current, receivedAt }] = await Promise.all([

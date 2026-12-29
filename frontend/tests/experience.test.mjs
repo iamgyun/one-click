@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchResult, fetchSession, request } from '../src/experience/sessionApi.js';
+import { desktopUrl, fetchResult, fetchSession, request } from '../src/experience/sessionApi.js';
 import { canStart, experiencePhase, remainingSeconds } from '../src/experience/sessionState.js';
 import {
   readEntryConsent, readRestoringStatus, readVmConsent,
@@ -86,6 +86,26 @@ test('Korean and English provide state labels, next steps and touch instructions
     }
     assert.match(copy.touch, touch);
     assert.match(copy.practiceOnly, /\S/);
+  }
+});
+
+test('desktop URLs accept exactly one current lease without URLSearchParams.size', t => {
+  t.mock.getter(URLSearchParams.prototype, 'size', () => undefined);
+  const page = new URL('https://example.test/#experience');
+  const path = '/ws/desktop?lease_id=current';
+  const expected = 'wss://example.test' + path;
+  assert.equal(desktopUrl(path, 'current', page), expected);
+  assert.equal(desktopUrl(expected, 'current', page), expected);
+  for (const address of [
+    '/ws/desktop',
+    '/ws/desktop?lease_id=previous',
+    path + '&lease_id=current',
+    path + '&extra=1',
+    'wss://other.test' + path,
+    '/other?lease_id=current',
+    path + '#fragment',
+  ]) {
+    assert.equal(desktopUrl(address, 'current', page), null, address);
   }
 });
 
