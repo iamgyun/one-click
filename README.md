@@ -4,7 +4,7 @@ QR로 접속해 실제 VM 화면을 조작하며 보안 위협과 대응 방법�
 
 현재 React와 Vite로 만든 **체험 시작 화면**을 PC와 모바일에서 확인할 수 있습니다. 한국어와 영어를 전환할 수 있으며, 시작 화면의 세션 API 연동과 VM 화면 연결은 준비 중입니다.
 
-VM 안에서 사용하는 **[ONECLICK 체험 진행 도구](scenarios/oneclick/README.md)**도 제공합니다. `gamestart.exe`와 소스, 34장면의 시나리오·대본 PDF, 기능 명세와 검증 자료를 `scenarios/oneclick/`에서 확인할 수 있습니다.
+VM에서는 **[ONECLICK 체험 진행 도구](scenarios/oneclick/README.md)**로 한 사건을 두 연구자의 시점에서 따라갑니다. 입력 유출을 발견한 재하가 계정을 보호하고, 서윤은 잠긴 공동 논문을 복구합니다. 퀴즈 10개의 선택을 결과표에서 복습한 뒤 키로거와 랜섬웨어 예방·대응 수칙을 확인합니다. [실행 파일](scenarios/oneclick/release/gamestart.exe), [가상 논문](scenarios/oneclick/release/props/report.txt), [기능 명세](scenarios/oneclick/docs/specification.md)와 [시나리오·대본](scenarios/oneclick/README.md#실행-파일과-설명-자료)을 제공합니다.
 
 **FastAPI 백엔드와 익명 세션·단일 VM 사용권 관리**도 구현되어 있습니다. 설정·DB 마이그레이션, 참가자 쿠키·CSRF·Origin 검증, 사용권 배정과 화면 접속 인증 API를 실행할 수 있습니다. 실제 VM 준비 확인·활성화, 화면 중계, 종료·자동 초기화와 웹 체험 진행·결과 UI 연동은 후속 작업입니다.
 
@@ -13,7 +13,7 @@ VM 안에서 사용하는 **[ONECLICK 체험 진행 도구](scenarios/oneclick/R
 ## MVP 범위
 
 - QR로 접속해 하나의 사고 대응 미션을 시작합니다.
-- 브리핑 → 의심 징후 조사 → 입력 유출 발견 → 파일 잠금 위기 → 대응·복구 → 결과로 이어집니다.
+- 브리핑 → 의심 징후 조사 → 입력 유출 발견과 계정 보호 → 파일 잠금 위기 → 대응·복구 → 결과와 예방 수칙으로 이어집니다.
 - 체험 VM **1대**, 동시 체험자 **1명**. 다른 참가자는 사용 중 안내를 확인합니다.
 - 체험 종료 또는 제한 시간 만료 후 VM을 초기 스냅샷으로 복원합니다.
 - 랜섬웨어 체험은 가짜 파일과 잠금 상태를 사용하는 시뮬레이션으로 구성합니다.

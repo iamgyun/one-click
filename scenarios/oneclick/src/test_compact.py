@@ -62,7 +62,7 @@ LAYOUT = r"""
         id = s.id;
         show(id);
         width();
-        const guide = ['01','02','03','14','16','17','18'].includes(id);
+        const guide = s.mode === 'guide';
         const actions = many('#actions button');
         if (guide) {
             const allowScroll = innerWidth < 360 || innerHeight < 470;
@@ -86,17 +86,19 @@ LAYOUT = r"""
         if (!actions.length) error('no actions');
         for (const b of actions) hit(b, b.textContent.trim().slice(0,25), true);
         if (!one('#liveScore') || !one('#quizCount')) error('missing live score or count');
-        if (id==='08') {
+        if (id==='22') {
             for (const index of [2,0,1]) many('#actions .choice')[index].click();
             width();
             hit(one('#actions .primary'), 'confirm', true);
         }
-        if (id==='05') {
-            hit(one('.wheel'), 'wheel', true);
-            hit(one('.oddsExplanation'), 'survey and fiction explanation', true);
+        if (id==='19') {
+            const allowScroll = innerWidth < 360 || innerHeight < 470;
+            hit(one('#actions .primary'), 'spin', allowScroll);
+            hit(one('.wheel'), 'wheel', allowScroll);
+            hit(one('.oddsExplanation'), 'survey and fiction explanation', allowScroll);
         }
         if (s.options.some(o=>o.points!==null)) {
-            if (id==='08') one('#actions .primary').click();
+            if (id==='22') one('#actions .primary').click();
             else actions[0].click();
             width();
             hit(one('#actions .primary'), 'feedback', true);
@@ -138,14 +140,15 @@ def check_page(page, index):
         sound.click()
         assert sound.get_attribute("aria-pressed") == value
     # The previous button undoes a scored choice without leaving stale totals.
-    page.locator('#actions .primary').click()
-    page.locator('#actions .primary').click()
-    page.locator('#actions .choice').first.click()
+    # Follow the unscored opening from scene 02 through 10 with normal actions.
+    page.evaluate("() => {for(let n=2;n<=10;n++)document.querySelector('#actions .primary').click()}")
+    assert page.locator('article').get_attribute('data-id')=='11'
+    page.locator('#actions .choice').last.click()
     assert ''.join(page.locator('#liveScore').inner_text().split())=='10/100'
     page.locator('footer .previous').click()
     assert ''.join(page.locator('#liveScore').inner_text().split())=='0/100'
     assert ''.join(page.locator('#quizCount').inner_text().split())=='0/10'
-    page.locator('#actions .choice').last.click()
+    page.locator('#actions .choice').first.click()
     assert ''.join(page.locator('#quizCount').inner_text().split())=='1/10'
     page.locator('#actions .primary').click()
     page.locator('footer .previous').click()
@@ -153,7 +156,7 @@ def check_page(page, index):
         assert ''.join(page.locator('#'+key).inner_text().split())==value
     page.evaluate("poster()")
 
-    case = route({4:1},sample=(3,4)[index]) if index<2 else route()
+    case = route({18:1},sample=(3,4)[index]) if index<2 else route()
     page.evaluate(PLAY, case)
     layout["issues"].extend(page.evaluate(LAYOUT, {"scenes": False})["issues"])
     return layout
@@ -163,7 +166,7 @@ def check_wide_roulette(page):
     page.goto(HTML.as_uri())
     page.evaluate("async () => {await document.fonts.ready; await document.querySelector('#poster img').decode()}")
     for language in ("ko", "en"):
-        page.evaluate("lang => {if(document.documentElement.lang !== lang) toggleLanguage(); show('05')}", language)
+        page.evaluate("lang => {if(document.documentElement.lang !== lang) toggleLanguage(); show('19')}", language)
         panel = page.locator(".spinPanel").bounding_box()
         meter = page.locator("#meter").bounding_box()
         assert panel["y"] >= meter["y"] + meter["height"], (language, "panel obscured by score bar", panel)

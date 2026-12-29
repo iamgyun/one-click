@@ -19,5 +19,6 @@ page=page.replace('__STORY__',json.dumps(book,ensure_ascii=False).replace('</','
 for asset in ['night','alert','dawn','poster']:
     data=base64.b64encode((base/'art'/(asset+'.png')).read_bytes()).decode('ascii')
     page=page.replace('__'+asset.upper()+'__','data:image/png;base64,'+data)
-(out/'gamestart.html').write_text(page, encoding='utf8', newline='\n')
+# Keep the downloadable page byte-identical to the Windows WebView resource.
+(out/'gamestart.html').write_text(page, encoding='utf8', newline='\r\n')
 print('Built',len(page),'characters /',len(book['scenes']),'scenes')

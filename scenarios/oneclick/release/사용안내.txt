@@ -1,69 +1,91 @@
-ONECLICK  /  보내지 않은 문장
-VM 화면 한쪽에 띄우는 진행 안내  ·  약 8~12분  ·  퀴즈 10개  ·  결말 5개
+ONECLICK   |   새보다 먼저 온 이유
+현장 진행자용    키로거 → 랜섬웨어    한국어·영어    약 8~12분    10문제    결말 5개
 
-01   시작 전 준비
+01    준비
 
-교육용 Windows VM을 사용합니다. VM 이미지와 별도 체험 프로그램은 운영자가 준비합니다.
-gamestart.exe는 이야기·다음 행동·퀴즈·점수·결말을 안내합니다. 랜섬웨어·키로거 기능이나 다른 프로그램의 실행·제어는 구현하지 않습니다.
-메모장과 브라우저는 VM에 설치된 실제 앱을 사용합니다. 이 배포본에서 VM 바탕화면에 놓을 파일은 다음 두 개입니다.
+release 폴더에서 아래 두 파일을 교육용 Windows VM의 바탕화면에 복사하고 시작 스냅샷을 만드세요.
 
-gamestart.exe                 오른쪽 위에 뜨는 진행 도구
-props/report.txt              재하와 서윤이 쓴 논문 소품
+    gamestart.exe           바탕화면 오른쪽 위에 뜨는 진행 안내 창
+    props/report.txt        윤재하와 한서윤이 함께 쓴 체험용 가상 논문
 
-진행자는 참가자에게 실제 아이디, 비밀번호, 개인정보를 입력하지 말라고 먼저 알려 주세요.
-시나리오에 나오는 메모, 로그인 알림, 단체방에 올라오는 글은 미리 작성한 극 중 대사입니다.
-메모장과 브라우저는 참가자가 직접 사용합니다. 참가자의 화면을 다른 사람과 공유하지 마세요.
+논문 제목은 ‘도시 소음과 참새의 첫 울음 시각에 관한 3년간의 관찰’입니다. 표 7에서 04:17~04:18은 ‘측정값 없음’으로 표시됩니다.
+개인 문서는 사용하거나 덮어쓰지 마세요. 체험을 시작하기 전에 VM에서 가상 논문이 보이는지 확인하세요.
 
-02   실행과 조작
+현장 점검
+VM의 메모장과 브라우저를 사용합니다. 운영자는 keylogger와 ransomware 모의 아이콘을 준비합니다.
+회차를 시작하기 전에 논문이 보이는지, ransomware 창을 최소화했다가 닫으면 원래 화면을 확인할 수 있는지 점검하세요.
+진행 도구 자체는 파일이나 배경을 바꾸지 않으며 외부 프로그램을 제어하지 않습니다. 활동을 마치면 ‘다음 단계’를 직접 누릅니다.
 
-gamestart.exe를 두 번 클릭하면 작은 안내 창이 열립니다. 주소를 입력할 필요가 없습니다.
-안내 창은 작업 영역 오른쪽 위에 고정됩니다. 위치와 크기는 고정되며 최소화할 수 있습니다.
-다른 앱에 가려졌거나 최소화했다면 작업 표시줄에서 빨간 경고 표시가 있는 편지 아이콘을 누릅니다.
-다른 앱을 써도 안내 창이 항상 맨 위에 뜨지는 않습니다. 창을 닫으면 회차가 초기화됩니다.
-기본 언어는 한국어이고 소리는 꺼져 있습니다. English 또는 EN으로 영어를 선택하고 한국어로 다시 전환할 수 있습니다.
-GAME START → 플레이 방법 → 체험 시작 → 장면 01 순으로 진행합니다.
-위쪽에 파일이나 앱 이름이 표시되면 바탕화면에서 그 활동을 마친 뒤 안내 창의 ‘다음 단계’를 누릅니다.
+실제 악성코드는 사용하지 마세요. 실제 아이디, 비밀번호, 이름, 연락처 등은 입력하지 마세요.
+메모에는 그 자리에서 만든 허구의 내용만 쓰고 버리세요. 실제 계정에 로그인하거나 다른 참가자에게 화면을 공유하지 마세요.
+스토리 속 송금, 전화, 네트워크 분리, 비밀번호 변경은 모두 화면의 선택지로만 진행합니다.
 
-03   한 회차의 흐름
+02    실행
 
-01~03    407호에서 report.txt의 표 7을 확인하고 파일 잠금 상황에 관한 안내를 따라갑니다. 체험 활동은 별도 준비한 VM 환경에서 수행합니다.
-04~10    첫 문제에서 몸값 지불을 고른 경우에만 돌림판으로 결과를 미리 봅니다. 이후 유선망·와이파이·외장 저장장치 분리, 보안팀 신고 및 동료 경고를 다룹니다. 문제의 답만 선택하세요. 실제 VM 설정을 바꿀 필요는 없습니다.
-11~13    408호로 이동해 금요일에 따로 둔 백업을 복원하고 종이 교정본과 대조하는 장면입니다.
-14~15    별도로 준비한 체험 파일에 관한 안내를 따라갑니다. ‘다음 단계’를 누르면 재하에게 보였던 파일 이름이 나옵니다.
-16~17    메모장에서 일상적인 내용을 자유롭게 적고 브라우저를 열어 관심 있는 주제를 검색합니다. 실제 로그인은 하지 마세요. 오프라인이면 검색은 건너뜁니다.
-18       새 메모장 문서를 열고 즉석에서 지어낸 가상 ID와 비밀번호를 두 줄로 적습니다. 실제 계정 정보는 사용하지 않습니다. 이 문서는 저장하지 않고 닫습니다.
-19~22    재하가 썼다가 지운 메모, 새 기기 로그인, 단체방 공개가 차례로 이어집니다.
-23~27    보안팀의 다른 노트북에서 계정을 보호하고 수신자에게 연락하는 방법을 고릅니다.
-28~34    제출 여부를 결정하면 다섯 결말 중 하나와 마지막 대화가 나옵니다. 결과표에서 선택 열 개를 다시 볼 수 있습니다.
+gamestart.exe를 두 번 누르면 주소 입력 없이 시작합니다. ONECLICK 포스터 아래에 ‘새보다 먼저 온 이유’가 보이는지 확인하세요.
+GAME START → 플레이 방법 → 체험 시작으로 진입합니다. 기본 언어는 한국어, 소리는 꺼짐입니다.
+EN 또는 English로 영어를 선택하고 KO 또는 한국어로 되돌리세요. 장면과 점수가 유지됩니다.
+안내 창은 제목 표시줄과 테두리 없이 화면 오른쪽 위에 고정됩니다. 다른 앱이 가리면 작업 표시줄의 편지 아이콘을 누르세요.
+진행을 종료할 때는 안내 창을 선택하고 Alt+F4를 누르세요. 16~17번의 창 조작은 별도 ransomware 창에서 합니다.
+Windows x64, .NET Framework 4.6.2 이상, Microsoft Edge WebView2 Runtime이 필요합니다. EXE에는 전자 서명이 없습니다.
+같은 진행 화면을 일반 브라우저에서 열려면 gamestart.html을 사용합니다. 기본 진행에 인터넷은 필요 없습니다.
 
-04   점수와 다시 시도하기
+03    체험 동선
 
-분기를 모두 합하면 34장면이며 한 번에 27~29장면을 봅니다. 소요 시간은 검색과 선택에 따라 달라집니다.
-10문제에 각 10점, 총 100점입니다. 상단의 퀴즈 수와 점수는 채점 즉시 바뀝니다.
-‘이전’으로 돌아가면 그 시점부터 다시 채점합니다. ‘기록’에서 특정 장면을 골라도 이후의 점수와 선택이 지워집니다.
-진행 중 언어만 바꾸면 점수와 선택이 유지됩니다. ‘처음’에서 새 회차를 시작할 수 있습니다.
-돌림판은 매번 새로 추첨합니다. 06 또는 07에서 ‘이전’을 누르고 05에서 다시 돌려도 동일합니다.
-판정 확률은 잠금 해제 4%, 돈만 잃음 96%입니다. 여러 번 연속 같은 결과가 나올 수 있습니다. 점수와 무관합니다.
-소포스 조사에서 4%는 일부라도 복구한 지불 조직 중 전부 복구한 비율입니다. 조사의 나머지 96%는 부분 복구입니다. 게임의 96% 실패는 극적 연출입니다.
-주의 문구 아래 출처나 ‘자료 카드’에서 근거를 확인할 수 있습니다.
+01~03    407호의 재하가 접수를 준비합니다. 바탕화면의 report.txt를 열고 논문이 보이는지 확인한 뒤 메모장을 닫습니다.
+         keylogger 모의 아이콘을 한 번 누르고 화면을 비교합니다.
+04~06    VM 메모장에 가벼운 일정을 적습니다. 자유롭게 검색하되 인터넷이 없으면 건너뜁니다.
+         학회에 로그인하는 상황을 연기하며 새 메모에 가짜 ID와 가짜 비밀번호를 두 줄로 적고 저장하지 않고 닫습니다.
+07~10    재하가 지운 한 줄과 단체방의 글을 비교합니다. 22시 35분 본인 기록과 22시 38분 새 기기 알림을 구별합니다.
+11~15    계정 보호와 수신자 경고 방법을 고릅니다. 먼저 확인한 여섯 명 외에도 옆방 서윤이 메일을 받았습니다.
+16       서윤의 시점으로 바뀝니다. 바탕화면의 ransomware 모의 아이콘을 열면 화면이 검게 바뀝니다.
+         ransomware 창을 최소화 해두세요. 창을 닫으면 바로 복구돼요.
+17       검은 배경에서 report.txt를 열고 처음에 본 논문과 비교합니다. 변경 내용을 저장하지 말고 메모장을 닫습니다.
+         작업 표시줄에서 ransomware 창을 다시 열고 닫습니다. 배경과 논문이 돌아왔는지 확인합니다.
+18       여기서부터는 극 중 사건입니다. 서윤이 받은 300만 원 요구는 안내 도구의 대사입니다. 실제 송금은 하지 않습니다.
+         첫 번째 답을 고르면 +10점과 함께 전체 복구 비율과 자료 유출에 관한 두 가지 주의 문구가 뜹니다.
+19~21    지불을 고른 경우에만 가상의 결과를 봅니다. ‘이전’으로 돌아가 다시 돌릴 때마다 새로 추첨합니다.
+22~27    모든 분기가 다시 합류합니다. 연결 분리, 증거 보존, 백업 복원과 원고 대조 방법을 선택합니다.
+28~34    제출과 연장 요청 중 하나를 고릅니다. 다섯 결말 중 한 장면과 다음 새벽의 옥상을 거쳐 결과표로 이어집니다.
+복습     결과표 아래에서 ‘예방·대응 수칙 보기’를 눌러 키로거와 랜섬웨어의 예방법과 대응 순서를 확인합니다.
+         ‘← 결과표’를 누르면 점수와 10개 선택, 내역의 펼침 상태와 스크롤 위치가 유지됩니다.
 
-05   다음 참가자
+04    채점과 복습
 
-VM의 실제 메모장과 브라우저를 사용합니다. 18에서는 새 메모장 문서에 가상의 문자열만 적고 저장하지 않고 닫습니다.
-웹 검색 사이트와 자료 원문은 인터넷 연결이 필요합니다. 외부 사이트에서 개인정보를 입력하지 마세요.
-회차 사이의 VM 스냅샷 복원과 별도 앱 정리는 운영 환경의 절차에 따라 진행합니다. 안내 도구의 새 회차 시작은 VM 상태를 복원하지 않습니다.
+한 문제당 10점입니다. 앞의 다섯 문제는 계정 보호, 뒤의 다섯 문제는 랜섬웨어 대응입니다.
+‘이전’, ‘기록’, 결과표에서 장면을 다시 고르면 그 장면부터 점수와 선택이 초기화됩니다. 외부 앱과 파일은 직접 관리하세요.
+선택한 대응이 결말에 영향을 줍니다. 돌림판과 제출 결정 자체는 채점하지 않습니다.
+소포스 보고서의 4%는 몸값을 내고 데이터를 일부라도 복구한 조직 중 전부 되찾은 비율입니다. 나머지 96%는 부분 복구였습니다.
+게임에서는 96%를 ‘돈만 잃음’으로 연출합니다. 22에서는 네 항목을 따로 판정하고 선택에 따른 이유를 알려 줍니다. 결과표에서도 각 항목을 복습할 수 있습니다.
+‘자료’에서 원문과 요약을 확인하세요. 원문을 여는 경우에만 인터넷 연결이 필요합니다.
 
-06   실행 환경 및 자료
+05    화면이 예상과 다를 때
 
-64비트 Windows, Microsoft Edge WebView2 런타임과 .NET Framework가 필요합니다. 설치된 환경에서는 별도 서버가 필요 없습니다.
-gamestart.exe는 서명되지 않은 실행 파일입니다. gamestart.html은 브라우저용 안내 화면이며 별도 창 고정은 EXE에 적용됩니다.
-WebView2 전용 프로필과 로더는 %LOCALAPPDATA%\OneClickGuide에 보관합니다.
-저장소 docs에는 시나리오·전체 대본 PDF와 Markdown, 기능 명세서가 있습니다. release에는 진행 도구·같은 안내 HTML·report.txt가 있습니다.
+• 논문이 보이지 않거나 체험 화면이 예상과 다르면 진행을 멈추고 진행자에게 알리세요. 개인 파일을 열거나 변경하지 마세요.
+• 창을 미리 닫았다면 원고가 돌아왔는지 확인하세요. 필요하면 16번부터 다시 진행하세요.
+• 진행자는 다음 회차 전 시작 스냅샷과 가상 논문, 모의 아이콘을 확인하세요.
+• 안내에서 ‘이전’을 누르면 ransomware 창과 메모장은 그대로입니다.
 
-English   Quick guide
+06    다음 참가자
 
-Use the Windows VM's own applications and separately prepared training programs. This guide provides instructions, choices, scores and endings. Never use real credentials or personal data.
-Choose English, select GAME START, read How to play, then select Begin. Use the desktop when prompted and return to the guide with the envelope on the taskbar.
-The guide stays in the upper right and can be minimized. It does not stay above other windows.
-Follow the guide for the separately prepared activity in scene 14. Use the VM's Notepad in 16 and browser in 17. In 18, use two invented strings in a new note, then close it without saving. Do not sign in to any real service.
-There are ten graded decisions worth ten points each. Back resets the choices from that point. Each spin draws a fresh result.
+상단 ‘처음’은 확인 후, 수칙 화면 아래의 ‘처음 화면으로’는 바로 새 회차로 돌아갑니다. 안내 창에서 Alt+F4로 종료한 뒤 다시 실행해도 됩니다. HTML 새로고침도 회차를 초기화합니다.
+안내 프로그램의 초기화는 외부 앱에 영향을 주지 않습니다. 다음 참가자 전에는 VM을 준비해 둔 스냅샷으로 복원하세요.
+시간 제한이 있는 행사 시스템이라면 회차 시간에 앱 전환과 초기화 시간을 더해 사전 점검하세요.
+
+English    Facilitator quick guide
+
+Use a clean Windows x64 VM with .NET Framework 4.6.2+ and WebView2.
+Put gamestart.exe and a copy of props/report.txt on the desktop. The file contains the fictional research paper.
+Provide the two simulation icons separately and check the activity with the supplied paper before each session.
+Use fictional text only. Never use real credentials or personal data. No real sign-in, payment or device disconnection is required.
+The guide opens without a title bar or window frame. Use its taskbar icon to return, or focus the guide and press Alt+F4 to exit.
+Choose English, then GAME START and Begin. Check that the paper is visible in report.txt, close Notepad and select the first icon.
+The 04:17 entry in Table 7 is marked as missing, just as in Seoyun’s printed proof.
+Use Notepad and optionally search the web. On an offline VM, skip the search. Discard your fictional note.
+After the account incident in room 407, play as Seoyun in room 408. Open the second icon.
+Keep the ransomware window minimized. Closing it immediately restores the file and wallpaper. Reopen report.txt and compare it with the original. Close Notepad without saving.
+Restore the ransomware window from the taskbar, then close it. Check that the paper and wallpaper have returned.
+The demand for money appears only in the story in scene 18.
+The guide shows a scripted warning. It does not modify the paper or operate other apps. Back only affects the guide.
+There are ten scored choices and five endings. On the results page, select Prevention & response.
+Use Results to return with the same score and choices. Back to title clears this run. Restore your VM snapshot between participants.

@@ -22,10 +22,11 @@ function toggleLanguage(){
   const y=scrollY, fromKey=document.activeElement?.matches('.language');
   english=!english;
   document.documentElement.lang=t('ko','en');
-  document.title='ONECLICK  |  '+tr('보내지 않은 문장');
+  document.title='ONECLICK  |  '+tr('새보다 먼저 온 이유');
   $('#modal .head button').textContent=t('닫기 ×','Close ×');
   if($('#poster'))poster();
   else if($('#howto'))howTo();
+  else if($('#safety'))safetyPage();
   else if($('#results')){
     const expanded=$('#results details').open;
     results();
@@ -46,10 +47,11 @@ function toggleSound(){
   if(soundOn)audio('coffee');
 }
 const soundButton=()=>`<button class="sound" aria-pressed="${soundOn}" onclick="toggleSound()">${soundLabel()}</button>`;
+const soundTrace = [4,8,15,7,19,30,11,6,15,42,23,10,18,8,4].map((height,i) => `<i style="height:${height}px;--beat:${i*65}ms"></i>`).join('');
 function poster(){
   if(spinning)return;
   modal.close();bg.className='';document.body.className='';scene=null;historyLog=[];pending=null;roll=null;
-  main.innerHTML=`<div id="poster"><img src="__POSTER__" alt="ONECLICK. One click can change everything."><button id="start" class="primary" onclick="playStart()">GAME START</button><div class="settings">${langButton()}${soundButton()}</div><p>${tx('실제 아이디와 비밀번호는 입력하지 마세요.')}</p></div>`;
+  main.innerHTML=`<div id="poster"><img src="__POSTER__" alt="ONECLICK. One click can change everything."><div class="episode"><div aria-hidden="true">${soundTrace}</div><span>${tx(book.subtitle)}</span><div aria-hidden="true">${soundTrace}</div></div><button id="start" class="primary" onclick="playStart()">GAME START</button><div class="settings">${langButton()}${soundButton()}</div><p>${tx('실제 아이디와 비밀번호는 입력하지 마세요.')}</p></div>`;
   scrollTo(0,0);
 }
 function playStart(){
@@ -60,24 +62,24 @@ function howTo(){
  const block=(n,title,text)=>`<li><span>${n}</span><div><strong>${title}</strong><p>${text}</p></div></li>`;
  main.innerHTML=`<section id="howto">
  <div class="howNav"><span class="brand">ONE<b>CLICK</b></span>${langButton()}${soundButton()}</div>
- <div class="howMain"><div class="howKicker">${t('체험 안내','QUICK GUIDE')} <i></i> ${t('약 8~12분','8–12 MIN')}</div>
+ <div class="howMain"><div class="howKicker">${t('체험 안내','GUIDE')} <i></i> ${t('약 8~12분','8–12 MIN')}</div>
  <h1>${t('플레이 방법','How to play')}</h1><ol>
- ${block('01',t('오른쪽 위의 안내를 따라가세요','Follow the guide at the top right'),t('파일 이름이 나오면 바탕화면에서 직접 눌러 보세요. 이 창은 잠시 최소화해도 돼요.','Select the named file on the desktop. You can minimize this window.'))}
- ${block('02',t('체험을 마치면 이 창으로 돌아오세요','Come back after each task'),t('작업 표시줄의 편지 아이콘을 누르고 ‘다음 단계’로 넘어가세요.','Select the envelope on the taskbar, then choose Next.'))}
+ ${block('01',t('407호 재하와 408호 서윤을 도와주세요','Help Jaeha in 407 and Seoyun in 408'),t('오른쪽 위 안내를 따라 바탕화면에서 파일을 열어 보세요.','Follow the guide in the upper right to open the file on the desktop.'))}
+ ${block('02',t('활동을 마치면 안내 창으로 돌아오세요','Return to the guide after each task'),t('작업 표시줄의 편지 아이콘을 누르고 ‘다음 단계’로 넘어가세요.','Select the envelope on the taskbar, then choose Next.'))}
  ${block('03',t('퀴즈 10문제, 한 문제당 10점','10 questions, 10 points each'),t('점수는 화면 위에 보여요. ‘이전’으로 돌아가면 그때부터 다시 채점해요.','See your score at the top. Going Back resets answers from that point.'))}
  </ol><p class="howSafe"><span aria-hidden="true">!</span>${t('실제 아이디, 비밀번호, 개인정보는 입력하지 마세요.','Never use real IDs, passwords or personal details.')}</p>
  <div class="howActions"><button class="subtle" onclick="poster()">← ${t('이전','Back')}</button><button id="begin" class="primary" onclick="show('01')">${t('체험 시작','Begin')}</button></div></div></section>`;
  scrollTo(0,0);
 }
 function situation(){
- return {open:hit('12')?0:1, warned:hit('26'),receipt:hit('26')?'6/6':'5/6'};
+ return {open:hit('26')?0:1, warned:hit('14'),receipt:hit('14')?'6/6':'5/6'};
 }
 function route(s,i){
  if(s.id==='28'){
    const {open,warned}=situation();
-   return i===1?'33':open?'31':!warned?'32':hit('09')?'29':'30';
+   return i===1?'33':open?'31':!warned?'32':hit('23')?'29':'30';
  }
- if(s.id==='05')return roll<4?'06':'07';
+ if(s.id==='19')return roll<4?'20':'21';
  return s.options[i].target;
 }
 function meter(){
@@ -87,7 +89,7 @@ function meter(){
  return `<span>${t('퀴즈','Quiz')} <b id="quizCount">${graded.length} / 10</b></span><div class="pips" aria-hidden="true">${bars}</div><span>${t('점수','Score')} <b id="liveScore">${score} / 100</b></span>`;
 }
 function header(){
- return `<header><div class="brand">ONE<b>CLICK</b></div><span class="flag">${t('보내지 않은 문장　 /　체험 진행 안내','The Unsent Message　 /　Guide')}</span>
+ return `<header><div class="brand">ONE<b>CLICK</b></div><span class="flag">${t('새보다 먼저 온 이유　 /　체험 진행 안내','Why I Got Here Before the Birds　 /　Guide')}</span>
  <nav>${langButton()}${soundButton()}<button onclick="logView()">${t('기록','History')}</button><button onclick="references(true)">${t('자료','Sources')}</button><button onclick="restart()">${t('처음','Restart')}</button></nav></header>`;
 }
 function restart(){
@@ -100,8 +102,8 @@ function popup(title,html){
  if(!modal.open) modal.showModal();
  modal.scrollTop=0;
 }
-function references(full){
- const cards=book.sources.filter(x=>full||scene.refs.includes(x.id)).map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${x.id}　${tx(x.title)} ↗</a><p>${tx(x.body)}</p>`).join('');
+function references(full,ids){
+ const cards=book.sources.filter(x=>full||(ids||scene.refs).includes(x.id)).map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${x.id}　${tx(x.title)} ↗</a><p>${tx(x.body)}</p>`).join('');
  popup(full?t('참고 자료와 출처','Sources'):t('이 장면의 참고 자료','Sources for this scene'),`<p><small>${t('내용은 오프라인으로 읽을 수 있습니다. 제목을 누르면 인터넷에서 원문을 엽니다. 조사는 각각 대상과 질문이 다릅니다.','Read the summaries offline. Select a title to open the original online. The surveys asked different groups different questions.')}</small></p>${cards}`);
 }
 function logView(){
@@ -125,37 +127,37 @@ function panel(s){
  const box=(title,body)=>`<aside class="panel"><h3>${title}</h3>${body}</aside>`;
  const lists=(title,...items)=>box(title,items.map(item=>`<p>${item}</p>`).join(''));
  const id=s.id;
- if(id==='20'){
+ if(id==='08'){
    const terminal='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>';
    const unusual='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1 21h22L12 2ZM12 9v5m0 3v.3"/></svg>';
    return '<aside class="panel arrivals"><h3>'+t('학회 로그인 기록　·　극 중 화면','Conference sign-ins　·　Fiction')+'</h3>'+
-    '<div>'+terminal+'<time>23:10</time><b>'+t('408호 PC','Room 408 PC')+'</b><span>'+t('로그인 완료','Signed in')+'</span></div>'+
-    '<div>'+unusual+'<time>23:15</time><b>'+t('새 기기','New device')+'</b><span>'+t('로그인 완료','Signed in')+'</span></div></aside>';
+    '<div>'+terminal+'<time>22:35</time><b>'+t('407호 PC','Room 407 PC')+'</b><span>'+t('로그인 완료','Signed in')+'</span></div>'+
+    '<div>'+unusual+'<time>22:38</time><b>'+t('새 기기','New device')+'</b><span>'+t('로그인 완료','Signed in')+'</span></div></aside>';
  }
  if(id==='34')return '<aside class="panel memento"><div class="picture">__VIGNETTE__</div><div>'+t('아아 두 잔. 얼음 많이.','Two iced Americanos. Extra ice.')+'</div></aside>';
  if(s.mode==='guide'){
-   const everyday=['16','17','18'].includes(id);
+   const everyday=['04','05','06'].includes(id);
    const caption=everyday?t('VM 바탕화면','VM desktop'):t('VM 바탕화면　 /　','VM desktop　 /　')+tx(s.task);
    const cue=s.cue?'<p>'+tx(s.cue)+'</p>':'';
    const go=everyday?t('실제 계정 정보와 개인정보는 입력하지 마세요.','Never enter real account details or personal data.'):t('체험 후 이 창에서 ‘다음 단계’를 눌러 주세요.','When you’re done, return here and select Next.');
-   const name=id==='18'?t('메모장 · 새 메모','New note'):tx(s.item);
+   const name=id==='06'?t('메모장 · 새 메모','New note'):tx(s.item);
    return box(caption,'<div class="guideName">'+name+'</div>'+cue+'<small>'+go+'</small>');
  }
  switch(s.mode){
  case 'unsaved':return lists(t('재하의 메모장　 /　극 중 장면','Jaeha’s Notepad　 /　Story'),t('저장하시겠습니까?','Save this document?'),'<small>'+t('새 문서　 /　0자 남음','New document　 /　0 characters')+'</small>');
- case 'clear':return box(t('복원본　 /　report.txt','Restored　 /　report.txt'),graph()+'<p>'+t('열기 완료　 ✓','File opened　 ✓')+'</p><small>'+t('04:17　측정값 없음','04:17　No reading')+'</small>');
- case 'final':return lists(t('23:57　 /　학회 접수 현황','23:57　 /　Submission status'),situation().open?t('원고 대조　미완료','Proof check　Pending'):t('원고 대조　완료','Proof check　Complete'),t('수신 확인　','Replies　')+situation().receipt,t('학교 계정　보호 조치 완료','University account secured'));
- case 'lock':return box(t('407호 PC　 /　파일 열기 실패','Room 407　 /　File error'),'<p><b class="big">14 / 14</b>'+t('문서 잠김','documents locked')+'</p>');
+ case 'clear':return box(t('논문 복원본　 /　표 7','Restored paper　 /　Table 7'),graph()+'<p>'+t('열기 완료　 ✓','File opened　 ✓')+'</p><small>'+t('04:17　측정값 없음','04:17　No reading')+'</small>');
+ case 'final':return lists(t('23:57　 /　학회 접수 현황','23:57　 /　Submission status'),situation().open?t('원고 대조　미완료','Proof check　Pending'):t('원고 대조　완료','Proof check　Complete'),t('수신 확인　','Replies　')+situation().receipt,hit('23')?t('경고 화면　기록 완료','Warning　Documented'):t('경고 화면　추가 확인 필요','Warning　Follow-up needed'));
+ case 'lock':return box(t('408호　 /　극 중 경고','Room 408　 /　Story'),'<p><b class="big">'+t('논문','Paper')+'</b>'+t('잠김','Locked')+'</p>');
  case 'spin':return `<aside class="panel spinPanel">${notice(s)}<div class="odds"><div class="wheel" aria-hidden="true"><div class="disc"></div></div><div class="legend"><h3>${t('돌림판　 /　가상 결과','Wheel　 /　Fictional outcomes')}</h3><p class="win"><b>4%</b>${t('논문 잠금 해제','Paper unlocked')}</p><p class="bad"><b>96%</b>${t('돈만 잃음','Money lost')}</p><p class="oddsExplanation">${t('조사의 나머지 96%는 부분 복구입니다. 이 게임에서는 ‘돈만 잃음’으로 연출합니다.','The other 96% in the survey recovered only part of their data. This game portrays them as “Money lost”.')}</p></div></div></aside>`;
- case 'receipt':return `<aside class="panel receipt ${id==='06'?'success':''}"><span class="big">${id==='06'?'4%':'96%'}</span><div><h3>${t('가상 결과','Simulation')}　/　−₩3,000,000</h3><strong>${id==='06'?t('해커가 논문의 잠금을 풀어 줬습니다.','The attacker unlocked your paper.'):t('돈만 잃고 논문은 여전히 잠겨 있습니다.','Your money is gone. The paper is still locked.')}</strong></div></aside>`;
- case 'case':return lists(t('보안팀　 /　기기 안내','Security　 /　Lab PCs'),t('407호　·　격리 중','Room 407　·　Isolated'),t('408호　·　점검한 예비 PC','Room 408　·　Checked spare PC'));
+ case 'receipt':return `<aside class="panel receipt ${id==='20'?'success':''}"><span class="big">${id==='20'?'4%':'96%'}</span><div><h3>${t('가상 결과','Simulation')}　/　−₩3,000,000</h3><strong>${id==='20'?t('해커가 논문의 잠금을 풀어 줬습니다.','The attacker unlocked your paper.'):t('돈만 잃고 논문은 여전히 잠겨 있습니다.','Your money is gone. The paper is still locked.')}</strong></div></aside>`;
+ case 'case':return lists(t('보안팀　 /　기기 안내','Security　 /　Lab PCs'),t('407호　·　격리 중','Room 407　·　Isolated'),t('408호　·　격리 중','Room 408　·　Isolated'));
  }
  return '';
 }
 function notice(s){
  if(!s.notice)return '';
  const [headline,body,credit]=s.notice;
- return `<div class="caution" role="note"><div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="M12 3 1 21h22Z M12 10v4 M12 17v.2"/></svg><strong>${tx(headline)}</strong></div><p>${tx(body).replace(/(98\.6|31|93|80|83|4)%/g,'<b>$1%</b>').replaceAll('\n','</p><p>')}</p><button onclick="references(false)">${tx(credit)} ↗</button></div>`;
+ return `<div class="caution" role="note"><div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="M12 3 1 21h22Z M12 10v4 M12 17v.2"/></svg><strong>${tx(headline)}</strong></div><p>${tx(body).replace(/(98\.6|31|93|80|83|4)%/g,'<b>$1%</b>').replaceAll('\n','</p><p>')}</p><button data-refs="${s.refs.join(',')}" onclick="references(false,this.dataset.refs.split(','))">${tx(credit)} ↗</button></div>`;
 }
 function updateMore(){
  const footer=$('footer'), actions=$('#actions');
@@ -166,20 +168,21 @@ window.addEventListener('scroll',updateMore,{passive:true});
 window.addEventListener('resize',updateMore);
 function show(id,refresh=false){
  scene=all[id];
- if(!refresh){selected=[];pending=null;if(id==='05')roll=null}
+ if(!refresh){selected=[];pending=null;if(id==='19')roll=null}
  const s=scene;
  const art=s.art||(['01'].includes(id)||s.chapter===0||s.chapter===2||s.chapter===3||s.chapter===5?'night':'alert');
  bg.className=art;document.body.className=art==='alert'?'danger':art==='dawn'?'morning':'';
- const lines=s.lines.map(([v,t])=>`<div class="row ${t.includes('실제 아이디와 비밀번호는')?'safetyLine':t.includes('정직하게')?'wry':t.startsWith('[윤재하]')?'published':t.startsWith('[가상 학회 알림]')?'alertLine':id==='19'&&t.includes('면접 답변보다')?'draftLine':''}"><span class="voice ${v==='나'?'me':v==='미상'?'warn':v==='서윤'?'you':''}">${tx(v)}</span><span>${tx(t)}</span></div>`).join('');
+ const lines=s.lines.map(([v,t])=>`<div class="row ${t.includes('실제 아이디와 비밀번호는')?'safetyLine':t.includes('정직하게')?'wry':t.startsWith('[윤재하]')?'published':t.startsWith('[가상 학회 알림]')?'alertLine':id==='07'&&t.includes('스무 분 먼저')?'draftLine':''}"><span class="voice ${v==='나'?'me':v==='미상'?'warn':v==='서윤'?'you':''}">${tx(v)}</span><span>${tx(t)}</span></div>`).join('');
  const ch=book.chapters[s.chapter];
- main.innerHTML=header()+'<div id="meter" role="status">'+meter()+'</div>'+(s.mode==='spin'?'':panel(s))+`<article data-id="${s.id}" data-mode="${s.mode}"><div class="kicker">${pad(s.chapter+1)} 　${tx(ch.title)}　 /　<span class="time">${tx(s.time)}</span></div>
- <h1>${tx(s.title)}</h1><div class="dialogue">${lines}</div>${s.mode==='spin'?panel(s):s.id==='25'?'':notice(s)}<div id="actions" aria-live="polite"></div></article>
- <footer><div class="auth">${historyLog.length?`<button class="previous" aria-label="${t('이전 장면','Previous scene')}" onclick="goBack()">← ${t('이전','Back')}</button>`:''}${s.refs.length?`<button onclick="references(false)">${t('자료 카드','Sources')}　↗</button>`:''}</div><div class="track">${book.chapters.map((c,i)=>`<i class="${i<=s.chapter?'on':''}"></i>`).join('')}</div><span>${t('장면','Scene')} ${id}<span class="footBrand">　 /　ONECLICK ${t('체험 안내','Guide')}</span></span><button class="moreHint" onclick="scrollBy(0, innerHeight * .6)">${t('더 보기','More')} ↓</button></footer>`;
+ const room=Number(id)<=10?t('407호 · 재하','407 · Jaeha'):Number(id)<=15?t('재하 · 보안팀','Jaeha · Security'):Number(id)<=23?t('408호 · 서윤','408 · Seoyun'):Number(id)<=27?t('보안팀','Security'):id==='34'?t('옥상','Rooftop'):t('두 사람','Together');
+ main.innerHTML=header()+'<div id="meter" role="status">'+meter()+'</div>'+(s.mode==='spin'?'':panel(s))+`<article data-id="${s.id}" data-mode="${s.mode}"><div class="kicker"><span class="room">${room}</span><span class="chapterText">${tx(ch.title)}</span><span class="time">${tx(s.time)}</span></div>
+ <h1>${tx(s.title)}</h1><div class="dialogue">${lines}</div>${s.mode==='spin'?panel(s):s.id==='13'?'':notice(s)}<div id="actions" aria-live="polite"></div></article>
+ <footer><div class="auth">${historyLog.length?`<button class="previous" aria-label="${t('이전 장면','Previous scene')}" onclick="goBack()">← ${t('이전','Back')}</button>`:''}${s.refs.length?`<button onclick="references(false)">${t('자료 카드','Sources')}　↗</button>`:''}</div><div class="track">${book.chapters.map((c,i)=>`<i class="${i<=s.chapter?'on':''}"></i>`).join('')}</div><span>${t('장면','Scene')} ${id}<span class="footBrand">　 /　${t('체험 안내','Guide')}</span></span><button class="moreHint" onclick="scrollBy(0, innerHeight * .6)">${t('더 보기','More')} ↓</button></footer>`;
  if(pending)feedback();else actions();
  requestAnimationFrame(updateMore);
  if(refresh)return;
  scrollTo(0,0);
- const sound={'02':'paper','03':'lock','09':'ping','13':'paper','20':'ping','21':'send','24':'ping','27':'ping','29':'send','30':'send','31':'send','32':'send','33':'send','34':'coffee'}[id];
+ const sound={'01':'paper','07':'tap','08':'ping','09':'send','12':'ping','14':'paper','15':'ping','17':'lock','27':'paper','29':'send','30':'send','31':'send','32':'send','33':'send','34':'bird'}[id];
  if(sound)audio(sound);
 }
 
@@ -231,28 +234,34 @@ function pick(index,detail,choices=null){
  pending={id:s.id,index,label:detail||o.label,points:o.points,to:route(s,index),selected:choices?[...choices]:null};
  if(!o.feedback){advance();return}
  feedback();
- $('#actions').scrollIntoView({block:'nearest'});
+ if(o.notices||choices)scrollTo(0,0);
+ else $('#actions').scrollIntoView({block:'nearest'});
  requestAnimationFrame(updateMore);
 }
-function feedbackText(){
- const o=scene.options[pending.index];
- if(scene.id!=='08'||!pending.selected||o.points)return tx(o.feedback);
- const missing=scene.solution.filter(i=>!pending.selected.includes(i));
- const notes=[];
- if(missing.length){
-   const names=missing.map(i=>tr(scene.items[i])).join(', ');
-   notes.push(t(`${names} 연결이 아직 남아 있습니다. 빠뜨린 연결도 분리해야 합니다.`,
-     `Still connected: ${names}. Disconnect these remaining connections too.`));
- }
- if(pending.selected.includes(3))notes.push(t('모니터는 분리 대상으로 고를 필요가 없습니다. 모니터를 꺼도 네트워크와 저장장치 연결은 끊어지지 않습니다.',
-   'There is no need to select the monitor. Turning it off does not disconnect the network or storage.'));
- return esc(notes.join(' '));
+function connectionReview(s,record){
+ return '<div class="connectionReview">'+s.items.map((name,i)=>{
+   const chosen=record.selected.includes(i),needed=s.solution.includes(i);
+   const state=chosen===needed?'ok':needed?'missed':'extra';
+   const decision=state==='missed'?t('분리 누락','Missed')
+     :state==='extra'?t('불필요한 선택','Unnecessary')
+     :chosen?t('분리 선택','Disconnect'):t('그대로 두기','Leave connected');
+   return `<div class="connectionRow" data-item="${i}" data-state="${state}"><span class="connectionName">${tx(name)}</span><span class="decision">${decision}</span><div class="reason">${tx(s.explanations[i][state])}</div></div>`;
+ }).join('')+'</div>';
 }
 function feedback(){
  $('#meter').innerHTML=meter();
  const o=scene.options[pending.index];
- const score=o.points===null?t('그때의 대화','Conversation'):o.points?t('이번 선택　+10점','Your choice　+10 pts'):t('이번 선택　0점','Your choice　0 pts');
- $('#actions').innerHTML=`<div class="result"><b>${score}　 /　${labelText(pending.label)}</b>${feedbackText()}</div>`+(scene.id==='25'?notice(scene):'')+action('다음 단계','advance()');
+ const multi=scene.mode==='multi'&&pending.selected;
+ const notes=(o.notices||[]).map(info=>notice(info.reuse?all[info.reuse]:info)).join('');
+ const detailed=multi||notes;
+ const score=detailed?(o.points?t('정답　+10점','Correct　+10 pts'):t('오답　0점','Incorrect　0 pts')):
+   o.points===null?t('그때의 대화','Conversation'):o.points?t('이번 선택　+10점','Your choice　+10 pts'):t('이번 선택　0점','Your choice　0 pts');
+ const label=notes?t('분리해 둔 백업본 찾기','Try an offline backup'):
+   multi?'<span class="chosenNames">'+labelText(pending.label)+'</span>':labelText(pending.label);
+ const body=multi?connectionReview(scene,pending):notes?'<span class="fullReply">'+tx(o.feedback)+'</span>':tx(o.feedback);
+ const verdict=notes?' correctAnswer backupAnswer':detailed?(o.points?' correctAnswer':' incorrectAnswer'):'';
+ $('#actions').innerHTML=`<div class="result${verdict}"><b>${score}　 /　${label}</b>${body}</div>`+
+   (scene.id==='13'?notice(scene):notes)+action('다음 단계','advance()');
 }
 function advance(){
  if(!pending||spinning)return;
@@ -267,15 +276,51 @@ function results(){
  const reflection=decisions.some(r=>!r.points)?t('점수를 놓친 장면에서 당시 선택과 다른 대응을 비교할 수 있습니다.','Review the decisions where you missed points and compare your choices with other responses.'):t('열 문제를 모두 맞혔습니다. 오늘의 결정을 실제 상황에서도 기억해 주세요.','All ten answers were correct. Remember those choices if this happens to you.');
  const entries=decisions.map(r=>{
  const s=all[r.id], right=s.options.find(o=>o.points);
- return `<div class="item"><b>${r.id}　${tx(s.title)}　 /　${r.points}${t('점',' pts')}</b><p>${t('내 선택','You chose')}　${labelText(r.label)}</p>${r.points?'':`<p>${t('다시 고른다면','Consider')}　${tx(right.label)}</p>`}<button onclick="rewind('${r.id}')">${t("여기서 다시 시작","Replay from here")} ↶</button></div>`;
+ return `<div class="item"><b>${r.id}　${tx(s.title)}　 /　${r.points}${t('점',' pts')}</b><p>${t('내 선택','You chose')}　${labelText(r.label)}</p>${r.points?'':`<p>${t('다시 고른다면','Consider')}　${tx(right.label)}</p>`}${s.mode==='multi'&&r.selected?connectionReview(s,r):''}<button onclick="rewind('${r.id}')">${t("여기서 다시 시작","Replay from here")} ↶</button></div>`;
  }).join('');
  main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${t('결과표','Results')}</div><h1>${tx(all[ending.id].title)}</h1>
- <div class="score">${sum(decisions)} <small>/ 100</small></div><div class="stats">${group(t('랜섬웨어 대응','Ransomware response'),0,5)}${group(t('키로거와 계정 보호','Keyloggers and account safety'),5,10)}</div>
+ <div class="score">${sum(decisions)} <small>/ 100</small></div><div class="stats">${group(t('키로거와 계정 보호','Keyloggers and account safety'),0,5)}${group(t('랜섬웨어 대응','Ransomware response'),5,10)}</div>
  <h2>${t('내일을 위한 한 가지','One thing for tomorrow')}</h2><p>${t('오늘 잃어버리면 가장 곤란할 파일을 마지막으로 백업에서 직접 열어 본 건 언제인가요?','Think of the file you’d hate most to lose today. When did you last open a copy of it from your backup?')}</p>
  <p style="margin:18px 0">${t('의심되는 PC의 사용을 멈추고 네트워크와 외장 저장장치를 분리하세요. 다른 기기로 보안팀에 알리고 안전한 기기에서 계정을 보호하세요. 국내 해킹·개인정보침해 상담은 국번 없이 <b>118</b>입니다.','Stop using the affected PC. Disconnect it from the network and external storage. Notify security from another device and secure your accounts from a trusted one. In South Korea, call <b>118</b> for help with hacking or privacy incidents.')}</p>
  <p>${reflection}</p><details><summary>${t('내 선택 10개 확인하기','Review all 10 choices')}</summary>${entries}</details>
- <div class="tools"><button class="subtle" onclick="rewind('04')">${t('룰렛 갈림길로','The ransom decision')}</button><button class="subtle" onclick="rewind('09')">${t('연구실 경고부터','Warn the lab')}</button><button class="subtle" onclick="rewind('14')">${t('두 번째 클릭부터','The second click')}</button><button class="subtle" onclick="rewind('28')">${t('제출 결정부터','Submission decision')}</button></div>
- ${action('처음 화면으로','poster()')}</section>`;
+ <div class="tools"><button class="subtle" onclick="rewind('02')">${t('첫 번째 클릭부터','First click')}</button><button class="subtle" onclick="rewind('14')">${t('수신자 경고부터','Warn recipients')}</button><button class="subtle" onclick="rewind('18')">${t('몸값 요구부터','Ransom decision')}</button><button class="subtle" onclick="rewind('28')">${t('제출 결정부터','Submission decision')}</button></div>
+ <button class="primary" id="openSafety" onclick="safetyPage()">${t('예방·대응 수칙 보기','Prevention & response')}</button></section>`;
  scrollTo(0,0);
+}
+// Final reference page. Keep the scored run intact when returning to the results.
+let resultsView;
+function safetyPage(){
+ const review=$('#results details');
+ if(review)resultsView={expanded:review.open,y:scrollY};
+ const icon=path=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+ const shield=icon('<path d="M12 2 3.5 5.2v6.1c0 5.3 4.3 8.6 8.5 10.7 4.2-2.1 8.5-5.4 8.5-10.7V5.2Z"/><path d="m8 11.7 2.8 2.8 5.6-5.6"/>');
+ const keyboard=icon('<rect x="1.5" y="5" width="21" height="14" rx="2.5"/><path d="M5.7 9h.1m4 0h.1m4 0h.1m4 0h.1M5.7 12.1h.1m4 0h.1m4 0h.1m4 0h.1M8 15.2h8"/>');
+ const lock=icon('<rect x="4" y="10" width="16" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/><circle cx="12" cy="15" r=".8"/>');
+ const phone=icon('<path d="m6.1 3 3 4.7c.3.5.2 1.1-.2 1.5L7.4 11a17 17 0 0 0 5.6 5.6l1.8-1.5c.4-.4 1-.5 1.5-.2l4.7 3c.5.3.6 1 .3 1.5-1.1 1.9-3 2.8-5.1 2.2C9.2 19.7 4.3 14.8 2.4 7.8c-.6-2.1.3-4 2.2-5.1.5-.3 1.2-.2 1.5.3Z"/>');
+ const card=(kind,glyph,title,prevention,response)=>`
+ <div class="rule ${kind}"><h2>${glyph}${title}</h2>
+ <dl><dt>${t('예방','Prevent')}</dt><dd>${prevention}</dd>
+ <dt>${t('대응','Respond')}</dt><dd>${response}</dd></dl></div>`;
+ main.innerHTML=header()+`<section id="safety" aria-labelledby="safetyHeading">
+ <div class="safetyTitle">${shield}<h1 id="safetyHeading" tabindex="-1">${t('예방·대응 수칙','Prevention & response')}</h1></div>
+ <div class="rules">
+ ${card('keys',keyboard,t('키로거','Keyloggers'),
+ t('프로그램은 공식 사이트에서 받고, 계정마다 2단계 인증을 켜세요.','Use official app stores and turn on two-factor authentication.'),
+ t('<strong>입력을 멈추세요.</strong> 다른 안전한 기기에서 비밀번호를 바꾸고 모든 기기에서 로그아웃하세요.','<strong>Stop typing.</strong> Use a clean device to change exposed passwords and sign out everywhere.'))}
+ ${card('files',lock,t('랜섬웨어','Ransomware'),
+ t('백업한 외장하드는 분리해 두고, 주기적으로 파일을 복원해 보세요.','Keep backups offline and test that you can restore your files.'),
+ t('<strong>랜선을 뽑고 Wi-Fi를 끄세요.</strong> 몸값을 보내지 말고, 감염을 제거한 뒤 안전한 백업으로 복원하세요.','<strong>Unplug Ethernet and turn off Wi-Fi.</strong> Don’t pay. Remove the malware before restoring a clean backup.'))}
+ </div>
+ <div class="reportLine"><b>${t('의심되면 즉시 보안팀에 알리세요.','Alert your security team now.')}</b><span>${t('국내 해킹 상담','Korea helpline')} ${phone}<strong>118</strong></span></div>
+ <div class="safetyActions"><button id="safetyBack" class="subtle" onclick="returnToResults()">← ${t('결과표','Results')}</button>${action('처음 화면으로','poster()')}</div>
+ </section>`;
+ scrollTo(0,0);
+ $('#safetyHeading').focus({preventScroll:true});
+}
+function returnToResults(){
+ results();
+ $('#results details').open=resultsView.expanded;
+ scrollTo(0,resultsView.y);
+ $('#openSafety').focus({preventScroll:true});
 }
 poster();

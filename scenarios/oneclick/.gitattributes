@@ -1,3 +1,4 @@
 *.exe binary
 release/*.html linguist-generated=true
+release/gamestart.html -text whitespace=cr-at-eol
 release/WebView2-LICENSE.txt -text -whitespace

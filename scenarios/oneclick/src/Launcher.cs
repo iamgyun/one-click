@@ -14,11 +14,15 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("ONECLICK")]
-[assembly: AssemblyDescription("오프라인 체험 안내")]
+[assembly: AssemblyProduct("ONECLICK")]
+[assembly: AssemblyDescription("새보다 먼저 온 이유 / Why I Got Here Before the Birds")]
 
 internal static class Launcher
 {
-    internal const string Title = "ONECLICK  |  체험 안내";
+    internal const string Title = "ONECLICK  |  새보다 먼저 온 이유";
+    internal const string EnglishTitle = "ONECLICK  |  Why I Got Here Before the Birds";
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     internal static bool Check;
     internal static string Storage;
 
@@ -103,6 +107,7 @@ internal static class Launcher
                 File.WriteAllText(Path.Combine(Storage, "check.log"), "Starting WebView2");
             }
             AppDomain.CurrentDomain.AssemblyResolve += Resolve;
+            SetCurrentProcessExplicitAppUserModelID("OneClick.Guide");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (var loader = OpenLoader()) Run(Path.GetDirectoryName(loader.Name));
@@ -144,6 +149,9 @@ internal sealed class GuideWindow : Form
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
     private static extern bool GetWorkArea(uint action, uint parameter, out WorkRect area, uint flags);
 
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowStyle(IntPtr handle, int index);
+
     private Rectangle GuideBounds()
     {
         const uint SPI_GETWORKAREA = 0x0030;
@@ -171,6 +179,17 @@ internal sealed class GuideWindow : Form
             if (Bounds != target) Bounds = target;
         }
         finally { updatingBounds = false; }
+    }
+
+    // Keep the standard exit shortcut available with a borderless guide.
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Alt | Keys.F4))
+        {
+            Close();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void WndProc(ref Message message)
@@ -210,9 +229,12 @@ internal sealed class GuideWindow : Form
         ShowInTaskbar = true;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
+        FormBorderStyle = FormBorderStyle.None;
+        // The WebView owns keyboard focus. The host's WS_TABSTOP bit aliases WS_MAXIMIZEBOX.
+        TabStop = false;
         MaximizeBox = false;
-        MinimizeBox = true;
+        MinimizeBox = false;
+        ControlBox = false;
         TopMost = false;
         BackColor = Color.FromArgb(5, 8, 18);
         PinGuide();
@@ -253,8 +275,8 @@ internal sealed class GuideWindow : Form
             browser.AllowExternalDrop = false;
             var core = browser.CoreWebView2;
             core.DocumentTitleChanged += (s, e) => {
-                Text = core.DocumentTitle == "ONECLICK  |  The Unsent Message"
-                    ? "ONECLICK  |  Guide" : Launcher.Title;
+                Text = core.DocumentTitle.Contains("Why I Got Here Before the Birds")
+                    ? Launcher.EnglishTitle : Launcher.Title;
             };
             var settings = core.Settings;
             settings.AreDefaultContextMenusEnabled = false;
@@ -339,15 +361,21 @@ internal sealed class GuideWindow : Form
                 throw new InvalidDataException("Score changed after switching language");
             await Task.Delay(250);
             string next = await core.ExecuteScriptAsync("document.querySelector('#actions button').getBoundingClientRect().bottom");
-            if (MaximizeBox || TopMost || !MinimizeBox || FormBorderStyle != FormBorderStyle.FixedSingle ||
-                Bounds != GuideBounds())
-                throw new InvalidOperationException("Guide is not pinned inside the upper-right work area.");
+            const int WS_CAPTION = 0x00C00000, WS_THICKFRAME = 0x00040000;
+            const int GWL_STYLE = -16, WS_SYSMENU = 0x00080000, WS_MINIMIZEBOX = 0x00020000, WS_MAXIMIZEBOX = 0x00010000;
+            int style = GetWindowStyle(Handle, GWL_STYLE);
+            if (style == 0 || (style & (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) != 0 ||
+                ControlBox || MaximizeBox || MinimizeBox || TopMost || !ShowInTaskbar || FormBorderStyle != FormBorderStyle.None ||
+                Bounds != GuideBounds() || ClientSize != Size || browser.Bounds != ClientRectangle)
+                throw new InvalidOperationException("Guide layout mismatch. Style " + style.ToString("X8") +
+                    ", frame " + FormBorderStyle + ", bounds " + Bounds + ", target " + GuideBounds() +
+                    ", client " + ClientRectangle + ", browser " + browser.Bounds + ", taskbar " + ShowInTaskbar);
             File.WriteAllText(Path.Combine(Launcher.Storage, "check.log"),
                 "PASS | KO EN KO | GAME START bottom " + start + " | How to play | Scene 01 next bottom " + next +
                 " | Score 0/100 | Questions 0/10" +
                 " | [width,height,dpr,scenes] " + size + " | Sources " + sources.Count +
                 " | Taskbar " + ShowInTaskbar + " | Icon " + Icon.Width + "x" + Icon.Height +
-                " | Fixed upper right " + Bounds + " | TopMost " + TopMost);
+                " | Borderless | Client fills window | Fixed upper right " + Bounds + " | TopMost " + TopMost + " | ONECLICK");
             Environment.ExitCode = 0;
             Stop(null);
         }

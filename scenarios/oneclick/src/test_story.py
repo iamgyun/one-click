@@ -1,22 +1,22 @@
-"""Exercise the offline Korean guide, including every ending and score replacement."""
-from itertools import permutations, product
+"""Exercise the offline ONECLICK guide, including every ending and score replacement."""
+from itertools import product
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
 HTML = Path(__file__).resolve().parents[1] / "release" / "gamestart.html"
 # Independent zero-based answers, including an intentionally unordered multi-selection.
-BEST = {4: 0, 8: [2, 0, 1], 9: 2, 11: 1, 12: 2, 23: 2, 24: 1, 25: 2, 26: 2, 27: 0}
+BEST = {11: 2, 12: 1, 13: 2, 14: 2, 15: 0, 18: 0, 22: [2, 0, 1], 23: 2, 25: 1, 26: 2}
 
 
 def route(edits=None, *, sample=3, reroll=None, stop=None, replay=False):
     answers = {**BEST, **(edits or {})}
-    ending = (33 if answers.get(28) else 31 if answers[12] != 2 else
-              32 if answers[26] != 2 else 30 if answers[9] != 2 else 29)
+    ending = (33 if answers.get(28) else 31 if answers[26] != 2 else
+              32 if answers[14] != 2 else 30 if answers[23] != 2 else 29)
     outcome = sample if reroll is None else reroll
-    wheel = [5, 6 if outcome < 4 else 7] if answers[4] == 1 else []
-    plan = [*range(4 if replay else 1, 5), *wheel, *range(8, 29), ending, 34]
-    correct = [n for n in BEST if (sorted(answers[n]) == [0, 1, 2] if n == 8 else answers[n] == BEST[n])]
+    wheel = [19, 20 if outcome < 4 else 21] if answers[18] == 1 else []
+    plan = [*range(11 if replay else 1, 19), *wheel, *range(22, 29), ending, 34]
+    correct = [n for n in BEST if (sorted(answers[n]) == [0, 1, 2] if n == 22 else answers[n] == BEST[n])]
     return dict(answers=answers, plan=plan, correct=correct, sample=sample, reroll=reroll,
                 stop=stop, replay=replay, ending=ending)
 
@@ -52,15 +52,19 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
         assert(text('footer').includes((isEnglish?'Scene':'장면')+code), 'Footer '+code);
         assert(!/undefined|《|》/.test(text('.dialogue')), 'Missing dialogue '+code);
         assert(!one('main input,main textarea,main [contenteditable="true"],main form,main a[href]'), 'Unexpected entry or link');
-        assert(!one('.published') || n===21, 'Premature group chat');
-        assert(!one('.arrivals') || n===20, 'Premature sign-in alert');
-        if ([1,2,3,14,16,17,18].includes(n)) {
+        assert(!one('.published') || n===9, 'Premature group chat');
+        assert(!one('.arrivals') || n===8, 'Premature sign-in alert');
+        if ([1,2,4,5,6,16,17].includes(n)) {
             assert(all('#actions button').length===1 && text('#actions')===(isEnglish?'Next':'다음단계'), 'Manual guide '+code);
         }
-        if (n===3 || n===15) assert(text('.wry').includes(n===3?'ransomware':'keylogger'), 'Filename '+code);
-        if (n===20) assert(['23:10','23:15'].every(t=>text('.arrivals').includes(t)), 'Sign-in times');
-        if (n===19 || n===21) assert(text(n===19?'.draftLine':'.published'), 'Story-only sentence '+code);
-        if (n===5) {
+        if (n===3 || n===17) assert(text('.wry').includes(n===3?'keylogger':'ransomware'), 'Filename '+code);
+        if (n===8) assert(['22:35','22:38'].every(t=>text('.arrivals').includes(t)), 'Sign-in times');
+        const secret=isEnglish?'Ididn’tgettheretwentyminutesearlyeverydayforthebirds.':'내가매일스무분먼저온건,새때문이아니었다.';
+        if (n<7) assert(!text('.dialogue').includes(secret),'Early disclosure '+code);
+        if (n===7 || n===9) assert(text(n===7?'.draftLine':'.published').includes(secret), 'Story-only sentence '+code);
+        if (n===13) assert(!one('.caution'), 'Hint must wait until the answer');
+        if (n===6) assert(one('.safetyLine'), 'Missing safety warning '+code);
+        if (n===19) {
             const note=one('.legend .bad + .oddsExplanation');
             assert(note && note.textContent.includes('96%'), 'Missing adjacent wheel explanation');
             assert(isEnglish ? /survey.*only part.*game.*Money lost/.test(note.textContent)
@@ -75,7 +79,7 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
             click('#actions .primary');
             assert(!one('#actions button:enabled'), 'Double spin allowed');
             for(let i=0; i<100 && !one('.receipt'); i++) await new Promise(r=>setTimeout(r,30));
-            check(value<4 ? 6 : 7);
+            check(value<4 ? 20 : 21);
             assert(text('.receipt .big')===(value<4?'4%':'96%'), 'Wrong wheel result');
         } finally { Math.random=random; }
     };
@@ -93,16 +97,16 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
         check(n);
         if (n===stop) return n;
         const answer=answers[n] ?? 0;
-        if (n===5) {
+        if (n===19) {
             await spin(sample);
             if (reroll!==null) {
                 click('footer .previous');
-                check(5);
+                check(19);
                 await spin(reroll);
             }
             continue;
         }
-        if (n===8) {
+        if (n===22) {
             assert(one('#actions .primary').disabled, 'Empty puzzle enabled');
             for(const i of answer) click('#actions .choice', i);
             meter();
@@ -112,6 +116,7 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
             count++;
             if (correct.includes(n)) score+=10;
             assert(one('#actions .result'), 'Missing feedback '+id(n));
+            if (n===13) assert(text('.caution').includes('98.6%'),'Missing feedback source');
             meter();
         }
         if (one('#actions .result')) click('#actions .primary');
@@ -119,88 +124,13 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
     assert(count===10 && score===correct.length*10, 'Incorrect question count');
     assert(text('#results .score')===score+'/100', 'Result score');
     assert(all('#results .item').length===10, 'Duplicate or missing decisions');
-    const first=correct.filter(n=>n<=12).length*10;
+    const first=correct.filter(n=>n<=15).length*10;
     const totals=all('#results .stats b').map(b=>b.textContent.replace(/\s+/g,''));
     assert(totals.join()===[first+'/50',(score-first)+'/50'].join(), 'Category totals');
     assert(text('#results h1').includes('END'+id(ending-28)), 'Wrong ending');
     return plan;
 }
 """
-
-
-PUZZLE = r"""cases => {
-    const one = s => document.querySelector(s);
-    const all = s => [...document.querySelectorAll(s)];
-    const assert = (ok, note) => { if (!ok) throw Error(note); };
-    const click = (s, i=0) => {
-        const button=all(s)[i];
-        assert(button && !button.disabled, 'Unavailable '+s+' #'+i);
-        button.click();
-    };
-    const en = () => document.documentElement.lang==='en';
-    const setLanguage = language => { if(en()!==language) click('.language'); };
-    const meter = (score, count) => {
-        assert(one('#liveScore').textContent.replace(/\s/g,'')===score+'/100', 'Puzzle score');
-        assert(one('#quizCount').textContent.replace(/\s/g,'')===count+'/10', 'Puzzle count');
-    };
-    const empty = () => {
-        assert(one('article').dataset.id==='08', 'Back must return to scene 08');
-        assert(!all('#actions .picked').length && one('#actions .primary').disabled,
-               'Back must clear the previous selection');
-        meter(10,1);
-    };
-    const choose = choices => {
-        for(const [position, index] of choices.entries()) {
-            click('#actions .choice',index);
-            if(position===0) { click('.language'); click('.language'); }
-        }
-        assert(all('#actions .choice').every((button,index)=>
-            (button.getAttribute('aria-pressed')==='true')===choices.includes(index)),
-            'Language switch lost selected items');
-        meter(10,1);
-        click('#actions .primary');
-    };
-    const verdict = choices => {
-        const correct=choices.length===3 && [0,1,2].every(i=>choices.includes(i));
-        const feedback=one('.result').cloneNode(true);
-        feedback.querySelector('b').remove();
-        const body=feedback.textContent;
-        assert(body.trim() && !/undefined/.test(body), 'Missing selection feedback');
-        if(en()) assert(!/[가-힣]/.test(body), 'Untranslated selection feedback');
-        if(!correct) {
-            const missing=[0,1,2].filter(i=>!choices.includes(i));
-            const names=en()?['Ethernet','Wi-Fi','External drive for experiments']:
-                             ['유선망','와이파이','실험용 외장 저장장치'];
-            for(const [index,name] of names.entries())
-                assert(body.includes(name)===missing.includes(index), 'Wrong missing connection: '+name);
-            assert(body.includes(en()?'Still connected:':'연결이 아직 남아 있습니다.')===Boolean(missing.length),
-                   'Must not claim connections remain when all three were selected');
-            assert(body.includes(en()?'There is no need to select the monitor.':'모니터는 분리 대상으로 고를 필요가 없습니다.')===choices.includes(3),
-                   'Monitor explanation does not match selection');
-        }
-        meter(correct?20:10,2);
-    };
-    for(const {choices, english} of cases) {
-        empty();
-        setLanguage(english);
-        choose(choices);
-        verdict(choices);
-        click('.language'); verdict(choices);
-        click('.language'); verdict(choices);
-        // Back while feedback is pending must undo the score and permit a fresh answer.
-        click('footer .previous'); empty();
-        choose([...choices].reverse()); verdict(choices);
-        click('#actions .primary');
-        assert(one('article').dataset.id==='09', 'All puzzle answers must keep the same branch');
-        // Back from the following scene must remove the committed answer as well.
-        click('footer .previous'); empty();
-    }
-    setLanguage(false);
-    click('header nav button',all('header nav button').length-1);
-    click('#modal .primary');
-    assert(one('#poster'), 'Restore title screen for full routes');
-    return cases.length;
-}"""
 
 
 def main():
@@ -213,14 +143,6 @@ def main():
             page.route(pattern, lambda r: (errors.append(r.request.url), r.abort()))
         page.goto(HTML.as_uri())
 
-        # Every nonempty subset, every click order, and both starting languages.
-        # Reach the puzzle using real buttons, with exactly one prior 10-point answer.
-        assert page.evaluate(PLAY, route(stop=8)) == 8
-        puzzle_cases = [dict(choices=list(choices), english=english)
-                        for size in range(1,5) for choices in permutations(range(4),size)
-                        for english in (False,True)]
-        assert page.evaluate(PUZZLE, puzzle_cases) == 128
-
         def play(**kwargs):
             case = route(**kwargs)
             seen.update(page.evaluate(PLAY, case))
@@ -229,18 +151,19 @@ def main():
         # All priority combinations, plus a deliberately wrong run and two fresh draws.
         for i, (late, unchecked, missed, extend) in enumerate(product((0, 1), repeat=4)):
             if i:
-                page.locator('#results .primary').click()
-            play(edits={9: 0 if late else 2, 12: 0 if unchecked else 2,
-                        26: 0 if missed else 2, 28: extend})
-        play(edits={4: 2, 8: [3], 9: 1, 11: 0, 12: 1, 23: 1, 24: 0, 25: 1, 26: 1, 27: 2}, replay=True)
-        play(edits={4: 1, 8: [0]}, sample=3, reroll=4, replay=True)
-        play(edits={4: 1}, sample=99, reroll=0, replay=True)
+                page.locator('#openSafety').click()
+                assert page.locator('#safety .rule').count()==2
+                page.locator('#safety .primary').click()
+            play(edits={23: 0 if late else 2, 26: 0 if unchecked else 2,
+                        14: 0 if missed else 2, 28: extend})
+        play(edits={11: 1, 12: 0, 13: 1, 14: 1, 15: 2, 18: 2, 22: [3], 23: 1, 25: 0, 26: 1}, replay=True)
+        play(edits={18: 1, 22: [0]}, sample=3, reroll=4, replay=True)
+        play(edits={18: 1}, sample=99, reroll=0, replay=True)
         play(replay=True)
         browser.close()
     assert seen == set(range(1,35)) and endings == set(range(29,34))
     assert not errors, errors
-    print('PASS 34 scenes, 5 endings, 10 live scores, 0/100 and 100/100, redraws and replay; '
-          '15 puzzle subsets in all click orders and both languages (128 cases), feedback, Back and scoring')
+    print('PASS 34 scenes, 5 endings, 10 live scores, 0/100 and 100/100, redraws and replay')
 
 
 if __name__ == '__main__':

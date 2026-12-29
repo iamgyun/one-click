@@ -32,15 +32,15 @@ CHECK=r"""() => {
  for (const s of book.scenes) {
    show(s.id);
    swap(s.id);
-   if(['16','17','18'].includes(s.id)){
+   if(['04','05','06'].includes(s.id)){
      if(!$('.panel .guideName')||$('input,textarea'))issues.push(s.id+' unexpected controls');
    }
-   if(s.id==='05') {
+   if(s.id==='19') {
      if(!$('.caution').textContent.includes('Sophos') ||
         $('.caution').getBoundingClientRect().bottom>$('.wheel').getBoundingClientRect().top)
        issues.push('warning position');
    }
-   if(s.id==='08'){
+   if(s.id==='22'){
      $('#actions .choice').click();
      swap(s.id+' selection');
      $('#actions .primary').click();
@@ -59,12 +59,12 @@ CHECK=r"""() => {
 def check_offline_search(page):
     cues = {
         'ko': ('인터넷이 연결되지 않으면 검색을 건너뛰고 ‘다음 단계’를 누르세요.', '다음 단계'),
-        'en': ('If there is no internet connection, skip the search and select Next.', 'Next'),
+        'en': ('If you’re offline, skip the search and select Next.', 'Next'),
     }
     for lang, (message, next_label) in cues.items():
         page.evaluate("""lang => {
             if (english !== (lang === 'en')) toggleLanguage();
-            show('17');
+            show('05');
         }""", lang)
         assert page.locator('html').get_attribute('lang') == lang
         cue = page.locator('.dialogue').get_by_text(message, exact=True)
@@ -83,7 +83,7 @@ def check_offline_search(page):
             'button', name=re.compile(r'^' + re.escape(next_label) + r'(?:\s*→)?$'))
         assert next_button.inner_text() == next_label
         next_button.click()
-        assert page.locator('article').get_attribute('data-id') == '18'
+        assert page.locator('article').get_attribute('data-id') == '06'
     page.evaluate('poster()')
 
 
@@ -105,7 +105,7 @@ def main():
             print(w, 'English issues', issues[:6], flush=True)
             errors.extend(issues)
             if w in (400,1366):
-                p.evaluate(PLAY,route({4:1},sample=3,reroll=4))
+                p.evaluate(PLAY,route({18:1},sample=3,reroll=4))
                 p.locator('summary').click()
                 assert '90' in p.locator('#results .score').inner_text()
                 assert not re.search('[가-힣]',p.locator('#results').inner_text())
@@ -115,11 +115,14 @@ def main():
                 p.locator('.language').click()
                 assert p.locator('details').get_attribute('open') is not None
                 assert '90' in p.locator('#results .score').inner_text()
-                p.locator('#results .item button').first.click()
+                # Reopen just the ransom decision. The first five questions stay scored.
+                p.locator('#results .item button').nth(5).click()
+                assert p.locator('article').get_attribute('data-id')=='18'
+                assert ''.join(p.locator('#liveScore').inner_text().split())=='50/100'
                 p.locator('#actions .choice').nth(1).click()
                 p.locator('.language').click()
                 assert p.locator('.result').is_visible()
-                assert ''.join(p.locator('#quizCount').inner_text().split())=='1/10'
+                assert ''.join(p.locator('#quizCount').inner_text().split())=='6/10'
                 p.locator('#actions .primary').click()
                 assert '4%' in p.locator('.caution').inner_text()
                 p.evaluate('Math.random=()=>0.04')
@@ -132,7 +135,7 @@ def main():
                 p.locator('.language').click()
                 assert p.locator('#actions .primary').inner_text()=='대응 방법 선택하기'
                 p.locator('#actions .primary').click()
-                assert p.locator('article').get_attribute('data-id')=='08'
+                assert p.locator('article').get_attribute('data-id')=='22'
             p.close()
         br.close()
     assert not errors,errors[:15]

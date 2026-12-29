@@ -34,11 +34,6 @@ def translations(book):
     en = {}
     for path in ('en01.json','en22.json','en40.json','en-notices.json'):
         en.update(json.loads((BASE/path).read_text('utf-8-sig')))
-    en['인터넷이 연결되지 않으면 검색을 건너뛰고 ‘다음 단계’를 누르세요.'] = (
-        'If there is no internet connection, skip the search and select Next.')
-    en['네트워크와 연결된 외장 저장장치는 모두 분리하고, 모니터는 분리 대상으로 고르지 않습니다.'] = (
-        'Disconnect the network and all connected external storage. '
-        'Do not select the monitor as a connection to disconnect.')
     for source in book['sources']:
         en[source['title']], en[source['body']] = SOURCES[source['id']]
     required = [c['title'] for c in book['chapters']]
@@ -50,6 +45,11 @@ def translations(book):
             required.extend([o['label'],o['feedback']])
         for name in ('items','notice'):
             required.extend(s.get(name,[]))
+        for reason in s.get('explanations',[]):
+            required.extend(reason.values())
+        for o in s['options']:
+            for warning in o.get('notices',[]):
+                required.extend(warning.get('notice',[]))
         for pair in s.get('cards',[]):
             required.extend(pair)
     for key in set(required):
