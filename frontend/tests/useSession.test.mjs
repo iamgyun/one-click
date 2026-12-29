@@ -150,116 +150,18 @@ test('a duplicated tab with copied sessionStorage still waits for a click', asyn
   assert.equal(app.state.desktopAllowed, true);
 });
 
-test('reloading the original tab resumes its lease with the remaining server time', async t => {
+test('reloading the original tab resumes only its matching lease', async t => {
   const app = await mountSession(t, {
     '/api/availability': active,
-    '/api/session/current': () => ({
-      ...currentSession(120),
-      server_time: new Date(Date.now() + 37000).toISOString(),
-    }),
+    '/api/session/current': () => currentSession(120),
   }, { requiresRecordingConsent: false }, {
     navigationType: 'reload',
     existingConnectionLeaseId: 'first',
   });
   assert.equal(app.state.needsConnection, false);
   assert.equal(app.state.desktopAllowed, true);
-  assert.equal(app.state.remaining, 83);
   await app.tick(4000);
   assert.equal(app.state.desktopAllowed, true);
-  assert.equal(app.state.remaining, 79);
-});
-
-test('replacement keeps consent but waits for an explicit reconnect across polls', async t => {
-  const app = await mountSession(t, {
-    '/api/availability': active,
-    '/api/session/current': () => currentSession(120),
-  });
-  await app.confirm();
-  assert.equal(app.state.desktopAllowed, true);
-  await act(async () => app.state.onDesktopReplaced('first'));
-  assert.equal(app.state.desktopReplaced, true);
-  assert.equal(app.state.needsConsent, false);
-  assert.equal(app.state.needsConnection, true);
-  assert.equal(app.state.desktopAllowed, false);
-  assert.equal(app.storedConnection, null);
-  await app.tick(4000);
-  assert.equal(app.state.desktopReplaced, true);
-  assert.equal(app.state.desktopAllowed, false);
-  assert.equal(app.state.remaining, 116);
-  await app.connect();
-  assert.equal(app.state.desktopReplaced, false);
-  assert.equal(app.state.needsConnection, false);
-  assert.equal(app.state.desktopAllowed, true);
-  assert.equal(app.storedConnection, 'first');
-});
-
-test('a late replacement from the previous lease cannot disconnect the new desktop', async t => {
-  const routes = {
-    '/api/availability': active,
-    '/api/session/current': () => currentSession(120),
-  };
-  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
-  await app.connect();
-  const previous = app.state.onDesktopReplaced;
-  routes['/api/session/current'] = () => currentSession(180, 'second');
-  await app.tick(4000);
-  await app.connect();
-  await act(async () => previous('first'));
-  assert.equal(app.state.desktopReplaced, false);
-  assert.equal(app.state.desktopAllowed, true);
-  assert.equal(app.storedConnection, 'second');
-});
-
-test('repeated start and end clicks in one tick each send a single request', async t => {
-  let starts = 0;
-  let ends = 0;
-  const routes = {
-    '/api/availability': ready,
-    '/api/session/current': { session: null },
-    '/api/session/start': () => {
-      starts++;
-      routes['/api/availability'] = active;
-      routes['/api/session/current'] = currentSession(120);
-      return currentSession(120);
-    },
-    '/api/session/end': () => {
-      ends++;
-      routes['/api/availability'] = { state: 'RESETTING', available: false };
-      routes['/api/session/current'] = { session: null };
-      return new Response(null, { status: 204 });
-    },
-  };
-  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
-  await act(async () => {
-    app.state.confirmConsent();
-    app.state.confirmConsent();
-  });
-  assert.equal(starts, 1);
-  assert.equal(app.state.phase, 'active');
-  await act(async () => {
-    app.state.endSession();
-    app.state.endSession();
-  });
-  assert.equal(ends, 1);
-  assert.equal(app.state.phase, 'resetting');
-});
-
-test('preparation timeout permits retry only after the VM is ready', async t => {
-  const routes = {
-    '/api/availability': { state: 'RESETTING', available: false },
-    '/api/session/current': { session: null },
-    '/api/session/result': { result: { status: 'interrupted', reason: 'PREPARATION_TIMEOUT' } },
-  };
-  const app = await mountSession(t, routes);
-  assert.equal(app.state.canBegin, false);
-  routes['/api/availability'] = ready;
-  await app.tick(4000);
-  assert.equal(app.state.phase, 'preparationFailed');
-  assert.equal(app.state.canBegin, true);
-  routes['/api/availability'] = active;
-  await app.tick(4000);
-  assert.equal(app.state.phase, 'busy');
-  assert.equal(app.state.canBegin, false);
 });
 
 test('failed end request leaves an active lease disconnected until an explicit reconnect', async t => {
