@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import useSession from '../src/experience/useSession.js';
+
+const start = Date.parse('2027-01-01T09:00:00Z');
+const ready = { state: 'READY', available: true };
+const active = { state: 'ACTIVE', available: false };
+
+function currentSession(seconds, id = 'first') {
+  return {
+    session: { lease_id: id, status: 'ACTIVE', expires_at: new Date(start + seconds * 1000).toISOString() },
+    server_time: new Date(Date.now()).toISOString(),
+  };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+// Run the real hook and its effects without rendering a desktop or opening a network connection.
+async function mountSession(t, routes) {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: start });
+  const defaults = {
+    '/api/browser-session': { csrf_token: 'test' },
+    '/api/session/result': { result: null },
+  };
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    const route = routes[path] ?? defaults[path];
+    const data = typeof route === 'function' ? await route(options) : route;
+    return data instanceof Response ? data : Response.json(data);
+  });
+
+  // A null-rendering React root only needs an event target and its owner document.
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.window = { setInterval, clearInterval, setTimeout, clearTimeout, HTMLIFrameElement: class {} };
+  const root = createRoot(Object.assign(new EventTarget(), {
+    nodeType: 1, tagName: 'DIV', ownerDocument: new EventTarget(),
+  }));
+  let current;
+  function Probe() {
+    current = useSession();
+    return null;
+  }
+  t.after(async () => {
+    await act(async () => root.unmount());
+    delete globalThis.window;
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  });
+  await act(async () => root.render(createElement(Probe)));
+  return {
+    get state() { return current; },
+    tick: ms => act(async () => t.mock.timers.tick(ms)),
+    confirm: () => act(async () => current.confirmConsent()),
+    end: () => act(async () => current.endSession()),
+  };
+}
+
+for (const seconds of [20, 5]) {
+  test(`slow availability cannot rewind a timer with ${seconds} seconds left`, async t => {
+    const wait = deferred();
+    const routes = {
+      '/api/availability': active,
+      '/api/session/current': () => currentSession(4 + seconds),
+    };
+    const app = await mountSession(t, routes);
+    routes['/api/availability'] = () => wait.promise;
+    await app.tick(4000);
+    assert.equal(app.state.remaining, seconds);
+    await app.tick(7000);
+    const expected = Math.max(0, seconds - 7);
+    assert.equal(app.state.remaining, expected);
+    await act(async () => wait.resolve(active));
+    assert.equal(app.state.remaining, expected);
+    assert.equal(app.state.phase, expected ? 'active' : 'expired');
+  });
+}
+
+test('an initial availability delay counts toward expiry even without a previous clock', async t => {
+  const wait = deferred();
+  const app = await mountSession(t, {
+    '/api/availability': () => wait.promise,
+    '/api/session/current': () => currentSession(2),
+  });
+  await app.tick(5000);
+  await act(async () => wait.resolve(active));
+  assert.equal(app.state.remaining, 0);
+  assert.equal(app.state.phase, 'expired');
+});
+
+test('a stale current response cannot revive a lease, but a new lease gets its own clock', async t => {
+  const wait = deferred();
+  const routes = {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(6),
+  };
+  const app = await mountSession(t, routes);
+  routes['/api/session/current'] = () => wait.promise;
+  await app.tick(4000);
+  const stale = currentSession(6);
+  await app.tick(3000);
+  assert.equal(app.state.phase, 'expired');
+  await act(async () => wait.resolve(stale));
+  assert.equal(app.state.phase, 'expired');
+  routes['/api/session/current'] = () => currentSession(68, 'second');
+  await app.tick(1000);
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.remaining, 60);
+});
+
+test('a lost start response reuses its key only until a poll confirms the allocation', async t => {
+  const keys = [];
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': ({ headers }) => {
+      keys.push(headers['Idempotency-Key']);
+      if (keys.length === 1) throw new TypeError('Request lost');
+      const data = currentSession(120, keys.length === 2 ? 'first' : 'second');
+      routes['/api/availability'] = active;
+      routes['/api/session/current'] = data;
+      if (keys.length === 2) throw new TypeError('Response lost');
+      return data;
+    },
+    '/api/session/end': () => {
+      routes['/api/availability'] = { state: 'RESETTING', available: false };
+      routes['/api/session/current'] = { session: null };
+      return new Response(null, { status: 204 });
+    },
+  };
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  assert.equal(app.state.canBegin, true);
+  await app.confirm();
+  assert.ok(keys[0]);
+  assert.equal(keys[0], keys[1]);
+  assert.equal(app.state.leaseId, 'first');
+  assert.equal(app.state.needsConsent, true);
+  await app.confirm();
+  await app.end();
+  assert.equal(app.state.phase, 'resetting');
+  routes['/api/availability'] = ready;
+  await app.tick(4000);
+  assert.equal(app.state.restarting, true);
+  await app.confirm();
+  assert.equal(keys.length, 3);
+  assert.notEqual(keys[1], keys[2]);
+  assert.equal(app.state.leaseId, 'second');
+});
+
+test('only a result outage leaves a free VM startable and retries on the next poll', async t => {
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/result': () => new Response(null, { status: 503 }),
+  };
+  const app = await mountSession(t, routes);
+  assert.equal(app.state.phase, 'resultUnavailable');
+  assert.equal(app.state.canBegin, true);
+  assert.equal(app.state.restarting, false);
+  routes['/api/session/result'] = { result: { status: 'completed' } };
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'resultSaved');
+  routes['/api/session/current'] = new Response(null, { status: 503 });
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'serviceUnavailable');
+  assert.equal(app.state.canBegin, false);
+});
+
+test('a missing result endpoint clears old feedback and stops result polling', async t => {
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/result': { result: { status: 'completed' } },
+  };
+  const app = await mountSession(t, routes);
+  assert.equal(app.state.phase, 'resultSaved');
+  let calls = 0;
+  routes['/api/session/result'] = () => {
+    calls++;
+    return new Response(null, { status: 404 });
+  };
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'available');
+  await app.tick(4000);
+  assert.equal(calls, 1);
+});
+
+test('VM errors stop an active desktop before the result is available', async t => {
+  const wait = deferred();
+  const routes = {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(60),
+    '/api/session/result': () => wait.promise,
+  };
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.needsConsent, false);
+  routes['/api/availability'] = { state: 'ERROR', available: false };
+  routes['/api/session/current'] = { session: null };
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'vmError');
+  assert.equal(app.state.leaseId, undefined);
+  assert.equal(app.state.canBegin, false);
+  await act(async () => wait.resolve({ result: { status: 'reset_failed' } }));
+  assert.equal(app.state.phase, 'resultResetFailed');
+});
+
+test('a slow result neither blocks session polls nor replaces the next session', async t => {
+  const wait = deferred();
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/result': () => wait.promise,
+  };
+  const app = await mountSession(t, routes);
+  assert.equal(app.state.canBegin, true);
+  routes['/api/availability'] = active;
+  routes['/api/session/current'] = () => currentSession(60);
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'active');
+  await act(async () => wait.resolve({ result: { status: 'reset_failed' } }));
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.leaseId, 'first');
+});

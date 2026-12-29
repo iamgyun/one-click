@@ -9,7 +9,9 @@ export function vmState(availability) {
   return availability?.state ?? availability?.vm_status;
 }
 
-export function experiencePhase({ availability, session, result, remaining, endedLeaseId, lastSessionStatus }) {
+export function experiencePhase({
+  availability, session, result, resultFailed, remaining, endedLeaseId, lastSessionStatus,
+}) {
   const state = vmState(availability);
   if (state === 'ERROR') return result?.status === 'reset_failed' ? 'resultResetFailed' : 'vmError';
   // A new VM also reports RESETTING before its first readiness check.
@@ -31,7 +33,7 @@ export function experiencePhase({ availability, session, result, remaining, ende
   if (result?.status === 'reset_failed') return 'resultResetFailed';
   if (result?.status === 'interrupted') return 'resultInterrupted';
   if (!availability?.available || state !== 'READY') return 'serviceUnavailable';
-  if (!result) return 'available';
+  if (!result) return resultFailed ? 'resultUnavailable' : 'available';
   if (['completed', 'saved'].includes(result.status)) return 'resultSaved';
   return 'resultUnavailable';
 }

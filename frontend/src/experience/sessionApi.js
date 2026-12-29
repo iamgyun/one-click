@@ -29,9 +29,10 @@ export async function request(path, { method = 'GET', csrfToken, key, body } = {
 }
 
 export async function fetchSession() {
-  const [availability, current] = await Promise.all([
+  // The server clock belongs to /current. Availability may arrive seconds later.
+  const [availability, { current, receivedAt }] = await Promise.all([
     request('/api/availability'),
-    request('/api/session/current'),
+    request('/api/session/current').then(current => ({ current, receivedAt: Date.now() })),
   ]);
   const { session } = current;
   if (typeof availability.available !== 'boolean' ||
@@ -43,7 +44,7 @@ export async function fetchSession() {
   if (session?.status === 'ACTIVE' && !Number.isFinite(serverTime)) {
     throw new Error('Missing server time');
   }
-  return { availability, session, serverTime };
+  return { availability, session, serverTime, receivedAt };
 }
 
 export async function fetchResult() {

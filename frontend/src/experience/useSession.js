@@ -5,11 +5,46 @@ import { canStart, experiencePhase, remainingSeconds, vmState } from './sessionS
 
 const POLL_INTERVAL = 4000;
 
+// Result feedback must never delay a lease change or keep a desktop mounted.
+function useSessionResult(scope) {
+  const [response, setResponse] = useState(null);
+
+  useEffect(() => {
+    if (!scope) {
+      setResponse(null);
+      return;
+    }
+    let cancelled = false;
+    let timer;
+
+    async function poll() {
+      try {
+        const { supported, result } = await fetchResult();
+        if (cancelled) return;
+        setResponse({ scope, result });
+        if (!supported) return;
+      } catch {
+        if (cancelled) return;
+        setResponse({ scope, resultFailed: true });
+      }
+      timer = window.setTimeout(poll, POLL_INTERVAL);
+    }
+
+    poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [scope]);
+
+  return response?.scope === scope ? response : {};
+}
+
 export default function useSession() {
   const [csrfToken, setCsrfToken] = useState('');
   const [now, setNow] = useState(Date.now);
   const [snapshot, setSnapshot] = useState({});
-  const { availability, session, result, serverOffset = 0 } = snapshot;
+  const { availability, session, serverOffset = 0 } = snapshot;
   const [serviceStatus, setServiceStatus] = useState('serviceChecking');
   const [operation, setOperation] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -22,7 +57,6 @@ export default function useSession() {
   const endRequest = useRef(null);
   const refreshEpoch = useRef(0);
   const refreshing = useRef(false);
-  const hasResultApi = useRef(true);
 
   useEffect(() => saveVmConsent(consentedLeaseId), [consentedLeaseId]);
 
@@ -32,36 +66,35 @@ export default function useSession() {
     refreshing.current = true;
     const epoch = refreshEpoch.current;
     try {
-      const { availability, session, serverTime } = await fetchSession();
+      const { availability, session, serverTime, receivedAt } = await fetchSession();
       if (epoch !== refreshEpoch.current) return;
 
-      const receivedAt = Date.now();
       const state = vmState(availability);
       if (session) {
         setHadSession(true);
-        hasResultApi.current = true;
       } else if (state === 'ACTIVE' || state === 'PREPARING') {
         setHadSession(false);
       }
       // The server can clear the lease before the first reset poll.
       if (session || state !== 'RESETTING') setLastSessionStatus(session?.status ?? null);
 
-      let result = null;
-      if (hasResultApi.current && (state === 'ERROR' || (!session && state === 'READY'))) {
-        const response = await fetchResult();
-        if (epoch !== refreshEpoch.current) return;
-        hasResultApi.current = response.supported;
-        result = response.result;
-      }
-
-      setNow(receivedAt);
-      setSnapshot(previous => ({
-        availability, session, result,
-        serverOffset: Number.isFinite(serverTime) ? serverTime - receivedAt : previous.serverOffset,
-      }));
+      setNow(Date.now());
+      setSnapshot(previous => {
+        if (session?.status !== 'ACTIVE') return { availability, session };
+        const offset = serverTime - receivedAt;
+        // Never move the estimated server clock backwards for the same deadline.
+        const sameDeadline = Number.isFinite(previous.serverOffset) &&
+          previous.session?.lease_id === session.lease_id && previous.session.expires_at === session.expires_at;
+        return {
+          availability, session,
+          serverOffset: sameDeadline ? Math.max(previous.serverOffset, offset) : offset,
+        };
+      });
       setServiceStatus(null);
       const canResume = ['PREPARING', 'ACTIVE'].includes(session?.status) &&
         state !== 'ERROR' && state !== 'RESETTING';
+      // A poll can confirm allocation even when the start response was lost.
+      if (canResume) startKey.current = null;
       setConsentedLeaseId(id => canResume && id === session.lease_id ? id : null);
     } catch {
       if (epoch === refreshEpoch.current) setServiceStatus('serviceUnavailable');
@@ -75,7 +108,6 @@ export default function useSession() {
     setServiceStatus('serviceChecking');
     setFailure(null);
     setCsrfToken('');
-    hasResultApi.current = true;
 
     async function initialize() {
       if (epoch !== refreshEpoch.current) return;
@@ -112,8 +144,12 @@ export default function useSession() {
     return () => window.clearInterval(timer);
   }, [ticking]);
 
+  const state = vmState(availability);
+  const showResult = !serviceStatus && !operation &&
+    (state === 'ERROR' || (state === 'READY' && !session));
+  const { result, resultFailed } = useSessionResult(showResult ? state : null);
   const phase = serviceStatus ?? operation ?? experiencePhase({
-    availability, session, result, remaining, endedLeaseId, lastSessionStatus,
+    availability, session, result, resultFailed, remaining, endedLeaseId, lastSessionStatus,
   });
   const needsConsent = (phase === 'active' || phase === 'preparing') &&
     session.lease_id !== consentedLeaseId;
@@ -158,10 +194,9 @@ export default function useSession() {
         if (!data?.session?.lease_id) throw new Error('Missing lease');
         setHadSession(true);
         setLastSessionStatus(data.session.status);
-        hasResultApi.current = true;
         startKey.current = null;
         setEndedLeaseId(null);
-        setSnapshot(previous => ({ ...previous, session: data.session, result: null }));
+        setSnapshot(previous => ({ availability: previous.availability, session: data.session }));
         setConsentedLeaseId(data.session.lease_id);
       } else {
         setEndedLeaseId(session.lease_id);
