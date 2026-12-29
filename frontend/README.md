@@ -24,7 +24,13 @@ ONECLICK의 보안 체험을 소개하는 웹 화면입니다. React와 Vite를 
 
 서버가 `RESETTING`을 반환하면 첫 방문자에게는 **VM 연결을 기다리는 중**, 직전 참가자에게는 **VM 복원 중**을 표시합니다. 종료 요청이나 시간 만료 시점부터 현재 탭의 `sessionStorage`에 복원 안내 여부를 저장해, 첫 복원 응답 전에 새로고침해도 두 상황을 구분합니다. 재시작 가능 여부는 서버 응답으로 판단합니다.
 
-새 DB에서는 VM이 `RESETTING`으로 시작합니다. 호스트 준비 확인, 화면 중계, 종료·자동 복원 및 결과 API는 [후속 작업](../docs/api.md)입니다. 결과는 기록 완료·중단·복원 실패로 구분하며, 결과 API가 없으면 기록 완료를 표시하지 않습니다.
+새 DB에서는 VM이 `RESETTING`으로 시작합니다. 호스트 준비 확인, 화면 중계, 종료·자동 복원 및 결과 API는 [후속 작업](../docs/api.md)입니다.
+
+### 응답이 늦거나 누락될 때
+
+- **남은 시간**은 `/api/session/current` 응답을 받은 시점의 서버 시각으로 계산합니다. 같은 사용권과 만료 시각에서는 늦은 응답이 시간을 늘리거나 만료된 체험을 다시 활성화하지 않습니다.
+- **시작 요청**의 배정 여부가 불확실하면 같은 요청 키로 재시도합니다. 시작 응답이나 내 사용권 재조회로 배정을 확인하면 키를 지워 다음 체험에 재사용하지 않습니다.
+- **결과 조회**는 VM 상태와 별도로 진행합니다. 결과를 기다리는 동안에도 사용권 종료와 VM 오류를 바로 반영합니다. 결과 조회만 실패하면 확인 불가 안내를 표시하고 재조회합니다. VM이 배정 가능하면 시작할 수 있지만, VM 상태나 내 사용권을 확인할 수 없으면 시작을 막습니다. 결과 API가 없거나 처리 중이면 기록 완료로 표시하지 않습니다.
 
 ### 화면 배치와 동의
 
@@ -61,7 +67,7 @@ PUBLIC_ORIGIN=http://127.0.0.1:5174 COOKIE_SECURE=false .venv/bin/uvicorn app.ma
 `frontend/` 폴더에서 실행합니다.
 
 ```bash
-node --test tests/experience.test.mjs
+node --test tests/experience.test.mjs tests/useSession.test.mjs
 npm run build
 npm run preview
 ```
@@ -70,7 +76,7 @@ npm run preview
 
 ## CI
 
-`frontend/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci`와 `npm run build`를 실행해 설치와 빌드를 검증합니다.
+`frontend/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → 세션 테스트 → `npm run build` 순서로 실행합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
 
 ## 폴더 구조
 
