@@ -1,6 +1,8 @@
-# ONECLICK 체험 진행 도구
+# ONECLICK 체험 진행 안내 도구
 
-`gamestart.exe`는 **교육용 Windows VM 안에서 사용하는 이야기·퀴즈 진행 도구**입니다. 참가자는 논문 제출을 앞둔 연구자가 되어 파일 잠금과 입력 유출 상황을 차례로 경험하고, 대응 방법을 선택합니다.
+`gamestart.exe`는 **교육용 Windows VM 화면 한쪽에 띄워 두는 독립적인 체험 진행 안내 도구**입니다. 다음 활동을 안내하고, 이야기·대응 선택·채점·분기 결말을 보여 줍니다. 참가자는 안내를 보며 운영자가 별도로 준비한 체험 프로그램과 메모장·브라우저를 사용한 뒤 안내 창으로 돌아옵니다.
+
+파일 잠금과 입력 유출은 별도 체험 프로그램의 역할입니다. 이 EXE의 역할은 버튼으로 체험 순서를 진행하고 선택 결과를 보여 주는 것이며, 별도 프로그램을 실행하거나 동작을 감시하지 않습니다. 내장 대사는 논문 제출을 앞둔 연구자의 이야기를 따라 체험을 연결합니다.
 
 **6개 장 · 전체 34장면 · 퀴즈 10개/100점 · 결말 5개 · 한국어/영어**로 구성됩니다. 한 회차는 분기에 따라 27개 또는 29개 장면이며, 예상 체험 시간은 약 8~12분입니다.
 
@@ -10,7 +12,7 @@
 | --- | --- |
 | [gamestart.exe](release/gamestart.exe) | Windows VM에서 실행하는 안내 창 |
 | [gamestart.html](release/gamestart.html) | 브라우저에서 여는 같은 안내 화면 |
-| [preview.html](release/preview.html) | 모의 바탕화면·메모장·브라우저가 포함된 리허설 |
+| [report.txt](release/props/report.txt) | 이야기에서 확인하는 논문 소품 |
 | [사용안내](release/사용안내.txt) | 준비물, 실행 방법, 회차 운영 |
 | [기능 명세서](docs/specification.md) | 장면 흐름, 상태·채점·엔딩·데이터 구조 |
 | [시나리오 PDF](docs/OneClick-story.pdf) / [Markdown](docs/story.md) | 이야기와 장별 체험 의도 |
@@ -25,24 +27,22 @@ GitHub에서는 EXE 또는 HTML 파일을 연 뒤 **Download raw file**로 내�
 - 기본 안내 화면은 서버 없이 실행됩니다. 출처 원문 열기와 웹 검색에는 인터넷이 필요합니다.
 - EXE는 서명되지 않은 실행 파일입니다. WebView2를 사용할 수 없으면 실행 오류 안내에 따라 `gamestart.html`을 브라우저에서 엽니다.
 
-교육용 VM 바탕화면에 아래 네 파일을 놓고 시작 상태를 스냅샷으로 준비합니다.
+교육용 VM 바탕화면에 아래 안내 도구와 논문 소품을 놓고 시작 상태를 스냅샷으로 준비합니다. 장면에서 사용하는 파일 잠금·입력 유출 체험 파일은 운영자가 별도로 준비합니다.
 
 ```text
 gamestart.exe
 report.txt       ← release/props/report.txt
-ransomware.html  ← release/props/ransomware.html
-keylogger.ico    ← release/props/keylogger.ico
 ```
 
-소품의 파일 잠금 화면과 키로거 아이콘은 모의 연출입니다. 실제 개인 문서·계정 정보 대신 제공된 논문 소품과 가상 문자열을 사용합니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
+이 폴더에 포함하는 체험 소품은 `report.txt`입니다. 실제 개인 문서·계정 정보 대신 제공된 논문 소품과 가상 문자열을 사용합니다. 안내 도구는 별도 체험 파일을 실행하거나 완료 상태를 감시하지 않습니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
 
 ## 참가자 흐름과 조작
 
 ```mermaid
 flowchart LR
-    A[GAME START / 플레이 방법] --> B[논문 확인과 파일 잠금 상황]
+    A[GAME START / 플레이 방법] --> B[논문 확인과 파일 잠금 체험 안내]
     B --> C[대응 선택과 백업 복원 이야기]
-    C --> D[입력 유출과 계정 보호 이야기]
+    C --> D[입력 유출 체험 안내와 계정 보호 선택]
     D --> E[제출 또는 연장 선택]
     E --> F[결말 / 선택별 결과표]
 ```
@@ -67,7 +67,7 @@ flowchart LR
 ```text
 scenarios/oneclick/
 ├── src/                 # C# 실행기, HTML/JS, 이야기·번역, 이미지, 테스트
-├── release/             # EXE, 자체 포함 HTML, 사용안내와 props 소품
+├── release/             # EXE, 자체 포함 HTML, 사용안내와 props/report.txt
 ├── docs/                # 기능 명세, 시나리오·대본, PDF, 검증과 화면 자료
 ├── requirements-dev.txt # 브라우저 검증 의존성의 고정 버전
 └── build/               # 빌드 중 생성; Git에서 제외
@@ -77,7 +77,6 @@ scenarios/oneclick/
 
 ```powershell
 python -B -X utf8 src/build.py
-python -B -X utf8 src/preview.py
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/launcher.ps1
 ```
 
@@ -92,12 +91,12 @@ Python과 Google Chrome을 설치한 뒤 별도의 가상 환경에서 실행합
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-foreach ($name in @('test_story','test_compact','test_languages','test_library','test_search_links','test_preview','test_exercise')) {
+foreach ($name in @('test_story','test_compact','test_languages')) {
     & .\.venv\Scripts\python.exe -B -X utf8 "src/$name.py"
     if ($LASTEXITCODE -ne 0) { throw "$name failed" }
 }
 ```
 
-테스트는 별도 headless Chrome 컨텍스트에서 로컬 HTML과 합성 입력을 사용합니다. 실제 VM 복원이나 참가자의 개인 데이터를 대상으로 하지 않습니다. 네트워크 요청은 차단하거나 테스트 응답으로 대체하고, 리허설 화면 자료는 `build/`에 생성합니다.
+테스트는 별도 headless Chrome 컨텍스트에서 로컬 HTML과 미리 정한 선택을 사용합니다. 실제 VM 복원이나 참가자의 개인 데이터를 대상으로 하지 않습니다. 검증 범위와 실행 결과는 [검증 기록](docs/verification.md)을 참고하세요.
 
 이미지·소품·라이브러리의 출처는 [출처 및 배포 자료](docs/assets.md)를 참고하세요.

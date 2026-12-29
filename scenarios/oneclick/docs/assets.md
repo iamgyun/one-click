@@ -2,12 +2,12 @@
 
 ## 시나리오와 화면 자료
 
-- 이야기·대사·가상 논문·모의 화면·아이콘은 이 ONECLICK 체험을 위해 제작한 자료다.
+- 이야기·대사·가상 논문·안내 화면·앱 아이콘은 이 ONECLICK 체험을 위해 제작한 자료다.
+- 포함된 체험 소품은 [`release/props/report.txt`](../release/props/report.txt)다. 파일 잠금·입력 유출 체험 파일은 운영자가 별도로 준비한다.
 - `src/art/poster.png`는 사용자가 프로젝트 제작 과정에 제공한 ONECLICK 포스터다.
 - `src/art/night.png`, `alert.png`, `dawn.png`는 프로젝트 제작 과정에서 생성한 배경 일러스트다. 제작 프롬프트는 같은 폴더의 `ART.md`, `ALERT.md`, `DAWN.md`에 있다.
-- `src/capsule-art.svg`와 아이콘은 프로젝트 내 제작 자료다.
+- `src/capsule-art.svg`와 `src/art/OneClick.ico`는 프로젝트 내 제작 자료다.
 - `src/sound.js`는 브라우저 Web Audio로 효과음을 합성한다. 음원 파일을 외부에서 가져오지 않는다.
-- 리허설 배경은 `src/desktop.css`의 CSS 그라데이션이다. 빌드할 PC의 Windows 배경 이미지를 복사하지 않는다.
 - 문서의 화면 예시는 합성 이야기와 테스트 선택만 표시한 로컬 HTML 캡처다.
 
 ## 외부 라이브러리
