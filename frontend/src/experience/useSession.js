@@ -51,19 +51,25 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   const [endedLeaseId, setEndedLeaseId] = useState(null);
   const [retryIndex, setRetryIndex] = useState(0);
   const [consentedLeaseId, setConsentedLeaseId] = useState(() => requiresRecordingConsent ? readVmConsent() : null);
-  const [connectionLeaseId, setConnectionLeaseId] = useState(readVmConnection);
+  const [desktop, setDesktop] = useState(() => ({ leaseId: readVmConnection() }));
   const [lastSessionStatus, setLastSessionStatus] = useState(readRestoringStatus);
   const [hadSession, setHadSession] = useState(lastSessionStatus === 'RESETTING');
-  const startKey = useRef(null);
+  const startRequest = useRef(null);
   const endRequest = useRef(null);
   const refreshEpoch = useRef(0);
   const refreshing = useRef(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     if (requiresRecordingConsent) saveVmConsent(consentedLeaseId);
   }, [consentedLeaseId, requiresRecordingConsent]);
 
-  useEffect(() => saveVmConnection(connectionLeaseId), [connectionLeaseId]);
+  useEffect(() => saveVmConnection(desktop?.replaced ? null : desktop?.leaseId), [desktop]);
+
+  // Surrender this tab's connection only. The lease, consent and timer still belong to the session.
+  const onDesktopReplaced = useCallback(leaseId => {
+    setDesktop(current => current?.leaseId === leaseId ? { leaseId, replaced: true } : current);
+  }, []);
 
   // Ignore pre-mutation responses and don't overlap slow polls.
   const refresh = useCallback(async () => {
@@ -99,9 +105,9 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
       const canResume = ['PREPARING', 'ACTIVE'].includes(session?.status) &&
         state !== 'ERROR' && state !== 'RESETTING';
       // A poll can confirm allocation even when the start response was lost.
-      if (canResume) startKey.current = null;
+      if (canResume) startRequest.current = null;
       setConsentedLeaseId(id => canResume && id === session.lease_id ? id : null);
-      setConnectionLeaseId(id => canResume && id === session.lease_id ? id : null);
+      setDesktop(current => canResume && current?.leaseId === session.lease_id ? current : null);
     } catch {
       if (epoch === refreshEpoch.current) setServiceStatus('serviceUnavailable');
     } finally {
@@ -154,12 +160,25 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   const showResult = !serviceStatus && !operation &&
     (state === 'ERROR' || (state === 'READY' && !session));
   const { result, resultFailed } = useSessionResult(showResult ? state : null);
+  // null means no previous result. undefined means the result is still unknown.
+  const resultLeaseId = result === null ? null : result?.lease_id;
+  useEffect(() => {
+    const pending = startRequest.current;
+    // A lost start can finish before we ever observe PREPARING or ACTIVE.
+    if (!resultLeaseId || pending?.previousLeaseId === undefined) return;
+    if (pending.previousLeaseId === resultLeaseId) return;
+    startRequest.current = null;
+    setFailure(current => current === 'startFailed' ? null : current);
+  }, [resultLeaseId]);
+
   const phase = serviceStatus ?? operation ?? experiencePhase({
     availability, session, result, resultFailed, remaining, endedLeaseId, lastSessionStatus,
   });
   const needsConsent = requiresRecordingConsent && (phase === 'active' || phase === 'preparing') &&
     session.lease_id !== consentedLeaseId;
-  const needsConnection = phase === 'active' && !needsConsent && session.lease_id !== connectionLeaseId;
+  const desktopReplaced = Boolean(desktop?.replaced && desktop.leaseId === session?.lease_id);
+  const needsConnection = phase === 'active' && !needsConsent &&
+    (desktopReplaced || session.lease_id !== desktop?.leaseId);
   const desktopAllowed = phase === 'active' && !needsConsent && !needsConnection;
   const canBegin = canStart(phase, availability);
 
@@ -168,56 +187,75 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   useEffect(() => {
     if (phase !== 'expired') return;
     setConsentedLeaseId(null);
-    setConnectionLeaseId(null);
+    setDesktop(null);
     refresh();
   }, [phase, refresh]);
 
   useEffect(() => setFailure(null), [session?.lease_id, session?.status, availability?.available]);
 
+  async function requestStart(epoch) {
+    const retrying = Boolean(startRequest.current);
+    function send() {
+      startRequest.current ??= { key: crypto.randomUUID(), previousLeaseId: resultLeaseId };
+      return request('/api/session/start', {
+        method: 'POST', csrfToken, key: startRequest.current.key, body: { scenario: 'incident-response' },
+      });
+    }
+
+    try {
+      return await send();
+    } catch (error) {
+      // If results were unavailable, only the server can confirm the old key is stale.
+      if (!retrying || epoch !== refreshEpoch.current) throw error;
+      if (error.status !== 409 || error.code !== 'STALE_REQUEST') throw error;
+      startRequest.current = null;
+      return send();
+    }
+  }
+
   async function submit(action) {
     const starting = action === 'start';
-    if (operation || !csrfToken || (starting ? !canBegin : phase !== 'active')) return;
+    if (submitting.current || operation || !csrfToken || (starting ? !canBegin : phase !== 'active')) return;
+    submitting.current = true;
     setFailure(null);
     setOperation(starting ? 'starting' : 'ending');
     const epoch = ++refreshEpoch.current;
     refreshing.current = false;
 
     // A retry of the same operation must use the same idempotency key.
-    if (starting) {
-      startKey.current ??= crypto.randomUUID();
-    } else {
+    if (!starting) {
       setConsentedLeaseId(null);
       // Ending takes the desktop down immediately. A failed end must require
       // a fresh, explicit connect action before opening another VNC socket.
-      setConnectionLeaseId(null);
+      setDesktop(null);
       if (endRequest.current?.lease !== session.lease_id) {
         endRequest.current = { lease: session.lease_id, key: crypto.randomUUID() };
       }
     }
     try {
-      const data = await request('/api/session/' + action, {
+      const data = starting ? await requestStart(epoch) : await request('/api/session/end', {
         method: 'POST',
         csrfToken,
-        key: starting ? startKey.current : endRequest.current.key,
-        body: starting ? { scenario: 'incident-response' } : { lease_id: session.lease_id },
+        key: endRequest.current.key,
+        body: { lease_id: session.lease_id },
       });
       if (epoch !== refreshEpoch.current) return;
       if (starting) {
         if (!data?.session?.lease_id) throw new Error('Missing lease');
         setHadSession(true);
         setLastSessionStatus(data.session.status);
-        startKey.current = null;
+        startRequest.current = null;
         setEndedLeaseId(null);
         setSnapshot(previous => ({ availability: previous.availability, session: data.session }));
         setConsentedLeaseId(data.session.lease_id);
-        setConnectionLeaseId(data.session.lease_id);
+        setDesktop({ leaseId: data.session.lease_id });
       } else {
         setEndedLeaseId(session.lease_id);
         setLastSessionStatus('ENDED');
       }
     } catch (cause) {
       if (epoch !== refreshEpoch.current) return;
-      if (starting && cause.status === 409) startKey.current = null;
+      if (starting && cause.status === 409) startRequest.current = null;
       if (!['VM_BUSY', 'VM_NOT_READY', 'SESSION_EXPIRED'].includes(cause.code)) {
         setFailure(starting ? 'startFailed' : 'endFailed');
       }
@@ -226,6 +264,7 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
         await refresh();
         if (epoch === refreshEpoch.current) setOperation(null);
       }
+      submitting.current = false;
     }
   }
 
@@ -234,7 +273,7 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
       // This is a new, explicit connection choice after a failed end request.
       setFailure(current => current === 'endFailed' ? null : current);
       setConsentedLeaseId(session.lease_id);
-      setConnectionLeaseId(session.lease_id);
+      setDesktop({ leaseId: session.lease_id });
     } else {
       submit('start');
     }
@@ -243,13 +282,13 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   function connectDesktop() {
     if (phase === 'active' && !needsConsent && csrfToken) {
       setFailure(current => current === 'endFailed' ? null : current);
-      setConnectionLeaseId(session.lease_id);
+      setDesktop({ leaseId: session.lease_id });
     }
   }
 
   return {
     phase, remaining, csrfToken, canBegin, needsConsent, needsConnection, desktopAllowed,
-    leaseId: session?.lease_id,
+    leaseId: session?.lease_id, desktopReplaced, onDesktopReplaced,
     failure: serviceStatus ? null : failure,
     restarting: canBegin && (hadSession || Boolean(result)),
     confirmConsent,

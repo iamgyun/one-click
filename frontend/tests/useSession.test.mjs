@@ -150,18 +150,116 @@ test('a duplicated tab with copied sessionStorage still waits for a click', asyn
   assert.equal(app.state.desktopAllowed, true);
 });
 
-test('reloading the original tab resumes only its matching lease', async t => {
+test('reloading the original tab resumes its lease with the remaining server time', async t => {
   const app = await mountSession(t, {
     '/api/availability': active,
-    '/api/session/current': () => currentSession(120),
+    '/api/session/current': () => ({
+      ...currentSession(120),
+      server_time: new Date(Date.now() + 37000).toISOString(),
+    }),
   }, { requiresRecordingConsent: false }, {
     navigationType: 'reload',
     existingConnectionLeaseId: 'first',
   });
   assert.equal(app.state.needsConnection, false);
   assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.state.remaining, 83);
   await app.tick(4000);
   assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.state.remaining, 79);
+});
+
+test('replacement keeps consent but waits for an explicit reconnect across polls', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+  });
+  await app.confirm();
+  assert.equal(app.state.desktopAllowed, true);
+  await act(async () => app.state.onDesktopReplaced('first'));
+  assert.equal(app.state.desktopReplaced, true);
+  assert.equal(app.state.needsConsent, false);
+  assert.equal(app.state.needsConnection, true);
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.storedConnection, null);
+  await app.tick(4000);
+  assert.equal(app.state.desktopReplaced, true);
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.state.remaining, 116);
+  await app.connect();
+  assert.equal(app.state.desktopReplaced, false);
+  assert.equal(app.state.needsConnection, false);
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.storedConnection, 'first');
+});
+
+test('a late replacement from the previous lease cannot disconnect the new desktop', async t => {
+  const routes = {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+  };
+  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
+  await app.connect();
+  const previous = app.state.onDesktopReplaced;
+  routes['/api/session/current'] = () => currentSession(180, 'second');
+  await app.tick(4000);
+  await app.connect();
+  await act(async () => previous('first'));
+  assert.equal(app.state.desktopReplaced, false);
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.storedConnection, 'second');
+});
+
+test('repeated start and end clicks in one tick each send a single request', async t => {
+  let starts = 0;
+  let ends = 0;
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': () => {
+      starts++;
+      routes['/api/availability'] = active;
+      routes['/api/session/current'] = currentSession(120);
+      return currentSession(120);
+    },
+    '/api/session/end': () => {
+      ends++;
+      routes['/api/availability'] = { state: 'RESETTING', available: false };
+      routes['/api/session/current'] = { session: null };
+      return new Response(null, { status: 204 });
+    },
+  };
+  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
+  await act(async () => {
+    app.state.confirmConsent();
+    app.state.confirmConsent();
+  });
+  assert.equal(starts, 1);
+  assert.equal(app.state.phase, 'active');
+  await act(async () => {
+    app.state.endSession();
+    app.state.endSession();
+  });
+  assert.equal(ends, 1);
+  assert.equal(app.state.phase, 'resetting');
+});
+
+test('preparation timeout permits retry only after the VM is ready', async t => {
+  const routes = {
+    '/api/availability': { state: 'RESETTING', available: false },
+    '/api/session/current': { session: null },
+    '/api/session/result': { result: { status: 'interrupted', reason: 'PREPARATION_TIMEOUT' } },
+  };
+  const app = await mountSession(t, routes);
+  assert.equal(app.state.canBegin, false);
+  routes['/api/availability'] = ready;
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'preparationFailed');
+  assert.equal(app.state.canBegin, true);
+  routes['/api/availability'] = active;
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'busy');
+  assert.equal(app.state.canBegin, false);
 });
 
 test('failed end request leaves an active lease disconnected until an explicit reconnect', async t => {
@@ -310,6 +408,90 @@ test('a lost start response reuses its key only until a poll confirms the alloca
   assert.notEqual(keys[1], keys[2]);
   assert.equal(app.state.leaseId, 'second');
 });
+
+test('a new timeout result retires a lost start even when all preparation polls failed', async t => {
+  const keys = [];
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': ({ headers }) => {
+      keys.push(headers['Idempotency-Key']);
+      if (keys.length === 1) {
+        routes['/api/availability'] = { state: 'PREPARING', available: false };
+        routes['/api/session/current'] = () => { throw new TypeError('Network offline'); };
+        throw new TypeError('202 response lost');
+      }
+      if (keys.at(-1) === keys[0]) {
+        return Response.json({ error: { code: 'STALE_REQUEST' } }, { status: 409 });
+      }
+      const data = { session: { lease_id: 'second', status: 'PREPARING' } };
+      routes['/api/availability'] = { state: 'PREPARING', available: false };
+      routes['/api/session/current'] = data;
+      return Response.json(data, { status: 202 });
+    },
+  };
+  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
+  await app.confirm();
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'serviceUnavailable');
+  routes['/api/availability'] = ready;
+  routes['/api/session/current'] = { session: null };
+  routes['/api/session/result'] = {
+    result: { lease_id: 'first', status: 'interrupted', reason: 'PREPARATION_TIMEOUT' },
+  };
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'preparationFailed');
+  assert.equal(app.state.restarting, true);
+  assert.equal(app.state.failure, null);
+  await app.confirm();
+  assert.equal(app.state.phase, 'preparing');
+  assert.equal(app.state.leaseId, 'second');
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+});
+
+test('a previous timeout result does not invalidate a newer unconfirmed request', async t => {
+  const keys = [];
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/result': {
+      result: { lease_id: 'old', status: 'interrupted', reason: 'PREPARATION_TIMEOUT' },
+    },
+    '/api/session/start': ({ headers }) => {
+      keys.push(headers['Idempotency-Key']);
+      throw new TypeError('Request lost');
+    },
+  };
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  await app.tick(4000);
+  await app.confirm();
+  assert.equal(keys.length, 2);
+  assert.ok(keys[0]);
+  assert.equal(keys[0], keys[1]);
+});
+
+for (const code of ['STALE_REQUEST', 'VM_BUSY']) {
+  test(`without results, only a confirmed stale retry gets one new key (${code})`, async t => {
+    const keys = [];
+    const app = await mountSession(t, {
+      '/api/availability': ready,
+      '/api/session/current': { session: null },
+      '/api/session/result': () => new Response(null, { status: 503 }),
+      '/api/session/start': ({ headers }) => {
+        keys.push(headers['Idempotency-Key']);
+        if (keys.length === 1) throw new TypeError('Start response lost');
+        return Response.json({ error: { code } }, { status: 409 });
+      },
+    });
+    await app.confirm();
+    await app.confirm();
+    assert.equal(keys[0], keys[1]);
+    assert.equal(keys.length, code === 'STALE_REQUEST' ? 3 : 2);
+    if (code === 'STALE_REQUEST') assert.notEqual(keys[1], keys[2]);
+  });
+}
 
 test('only a result outage leaves a free VM startable and retries on the next poll', async t => {
   const routes = {

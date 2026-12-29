@@ -56,6 +56,8 @@
 }
 
 .experience__stage {
+  margin-inline: auto;
+  scroll-margin-block: 8px;
   overflow: hidden;
   border: 1px solid #ffffff29;
   border-radius: 18px;
@@ -64,6 +66,7 @@
 }
 .experience__toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -181,12 +184,15 @@
   .experience__touch { display: block; }
 }
 
+@media (max-width: 767px), (max-height: 600px) {
+  .experience__toolbar .experience__note { display: none; }
+  .experience__controls .experience__note { display: flex; }
+}
+
 @media (max-width: 767px) {
   .experience { padding-top: 20px; padding-bottom: 48px; }
   .experience__intro { margin: 20px 0 22px; }
   .experience__toolbar { padding-inline: 14px; }
-  .experience__toolbar .experience__note { display: none; }
-  .experience__controls .experience__note { display: flex; }
   .experience__screen { width: 100%; aspect-ratio: 4 / 3; min-height: 0; }
   .experience__art { width: clamp(88px, 28vw, 132px); margin-bottom: 1px; }
   .experience__controls { padding: 18px; }
