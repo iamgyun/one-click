@@ -14,7 +14,8 @@ function formatTime(seconds) {
 export default function ExperiencePage({ copy, consentCopy, requiresRecordingConsent = true, onBack }) {
   const {
     phase, remaining, csrfToken, leaseId, failure, canBegin, restarting,
-    needsConsent, needsConnection, desktopAllowed, confirmConsent, connectDesktop, endSession, retry,
+    needsConsent, needsConnection, desktopAllowed, desktopReplaced, onDesktopReplaced,
+    confirmConsent, connectDesktop, endSession, retry,
   } = useSession({ requiresRecordingConsent });
   const [consentOpen, setConsentOpen] = useState(false);
   const [connection, setConnection] = useState('connecting');
@@ -27,7 +28,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
 
   let screenPhase = phase;
   if (needsConsent) screenPhase = 'consent';
-  else if (needsConnection) screenPhase = 'connectionReady';
+  else if (needsConnection) screenPhase = desktopReplaced ? 'replaced' : 'connectionReady';
   else if (showDesktop && connection !== 'connected') screenPhase = connection;
   const title = needsConsent ? consentCopy.required : copy[screenPhase];
 
@@ -70,7 +71,13 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
         </div>
         <div className="experience__screen">
           {showDesktop && (
-            <Desktop key={leaseId} leaseId={leaseId} csrfToken={csrfToken} onConnection={setConnection} />
+            <Desktop
+              key={leaseId}
+              leaseId={leaseId}
+              csrfToken={csrfToken}
+              onConnection={setConnection}
+              onReplaced={onDesktopReplaced}
+            />
           )}
           {screenPhase !== 'active' && (
             <div className={showDesktop ? 'experience__desktop-overlay' : 'experience__placeholder'}>
@@ -112,7 +119,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
                 onClick={connectDesktop}
                 disabled={!csrfToken}
               >
-                <Icon name="monitor" size={19} />{copy.connectVm}
+                <Icon name="monitor" size={19} />{desktopReplaced ? copy.reconnectHere : copy.connectVm}
               </button>
             )}
             {active && (
