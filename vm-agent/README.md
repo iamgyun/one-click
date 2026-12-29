@@ -42,7 +42,7 @@ Python 3.10 이상을 사용합니다. `agent.py`는 외부 Python 패키지를 
 | `HOST_AGENT_TOKEN` | 필수 | 백엔드와만 공유하는 서버 인증 토큰. 충분히 무작위인 32자 이상의 공백 없는 표시 가능 ASCII |
 | `VMRUN_PATH` | 필수 | 호스트에 설치된 `vmrun.exe`의 절대 경로 |
 | `VMX_PATH` | 필수 | 이 에이전트가 관리할 단일 `.vmx`의 절대 경로 |
-| `VM_READY_URL` | 필수 | 게스트 체험 앱의 고정 사설/루프백 IPv4 HTTP 준비 URL. HTTP 200과 `{"ready":true}` 반환 필요 |
+| `VM_READY_URL` | 필수 | 게스트 체험 앱의 고정 사설/루프백 IPv4 HTTP 준비 URL. HTTP 200과 `{"ready":true}` 반환 필요. 백엔드 `/api/ready`와 별개 |
 | `VM_SNAPSHOT_NAME` | 선택, 기본값 `clean` | 팀 기준 `clean` 스냅샷. 다른 이름은 거부 |
 | `HOST_AGENT_BIND` | 선택, 기본값 `127.0.0.1` | 수신 IPv4. RFC1918 또는 Tailscale의 `100.64.0.0/10` 주소와 방화벽 규칙 사용 가능 |
 | `HOST_AGENT_PORT` | 선택, 기본값 `9000` | 수신 포트 |
@@ -54,6 +54,8 @@ Python 3.10 이상을 사용합니다. `agent.py`는 외부 Python 패키지를 
 | `VM_ENCRYPTION_PASSWORD` | 선택, 기본값 없음 | 암호화 VM에서 `vmrun -vp`가 필요한 경우에만 설정하는 호스트 비밀값. 예시 파일에는 값을 넣지 않고 실제 실행 계정의 환경 변수로만 설정 |
 
 Windows 호스트에서 `py vm-agent/agent.py`로 실행합니다. 시작 시 고정 VMX의 `clean` 스냅샷이 정확히 하나 있는지 `vmrun listSnapshots`로 읽기 전용 확인하며 실패하면 포트를 열지 않습니다.
+
+로컬 시연용 `guest-demo.ps1`에서는 게스트 VMnet1 주소의 `http://<게스트-IP>:8765/health`가 화면을 연 뒤 HTTP 200과 `{"ready":true}`를 반환합니다. 이 스크립트는 현재 팀 저장소에 포함되지 않았으므로 팀 VM에서는 체험 앱의 준비 서비스를 별도로 준비해야 합니다. 배포 전에 `clean` 복원 후 해당 서비스가 실제로 실행되고, 호스트에서 고정 `VM_READY_URL`로 200/`{"ready":true}`를 읽는지 확인하세요. 백엔드 `/api/ready`는 DB 준비 상태를 확인하며 게스트 앱의 준비 응답을 대신하지 않습니다.
 
 이전 버전에서 `HOST_AGENT_DB_PATH`를 상대 경로로 지정했다면 업데이트 전에 에이전트를 종료하고 **기존 실행 디렉터리 기준**의 SQLite 파일을 확인하세요. 그 파일의 절대 경로를 `HOST_AGENT_DB_PATH`에 설정하면 같은 작업 기록을 계속 사용합니다. 새 저장소 루트 기준 위치로 옮기는 경우에도 에이전트를 완전히 종료한 뒤 기존 DB를 그 위치로 옮겨야 합니다. 빈 DB로 시작하면 같은 작업 ID의 복원을 다시 실행할 수 있습니다. 기존 절대 경로나 기본 경로를 사용했다면 이동할 필요가 없습니다.
 
@@ -68,6 +70,8 @@ Windows 호스트에서 `py vm-agent/agent.py`로 실행합니다. 시작 시 �
 | `GET /internal/health` | `ok`, `vm_running`, `vnc_ready`, `app_ready`, `vm_ready` |
 | `POST /internal/vm/reset` | 본문 `{"operation_id":"reset_0001"}`. 새 작업 202, 같은 ID 재조회 200 |
 | `GET /internal/operations/{operation_id}` | `PENDING`·`RUNNING`·`SUCCEEDED`·`FAILED`, `ready`와 실패 코드 |
+
+`/internal/health`의 `vm_ready`는 조회 시점의 VM 전원·VNC 리스너·게스트 앱 준비 상태만 나타냅니다. 특정 `clean` 복원 작업의 완료 증거는 아닙니다. #7 백엔드는 다음 참가자를 배정하기 전에 자신이 요청한 `operation_id`를 조회해 `SUCCEEDED`와 `ready: true`를 확인해야 합니다.
 
 작업 ID는 로컬 SQLite 저널에 남겨 같은 ID가 VM을 다시 복원하지 않도록 합니다. 다른 ID의 초기화가 진행 중이면 거부합니다. 최종 상태 저장이 일시적으로 실패하면 VM 복원은 다시 실행하지 않고 저장만 최대 3회 시도합니다. DB를 계속 사용할 수 없으면 초기화·작업 조회에 503 `JOURNAL_UNAVAILABLE`을 반환합니다. DB가 복구되고 실행 중인 워커가 없을 때 다음 초기화·작업 조회에서 남은 `PENDING`·`RUNNING` 작업을 `FAILED`/`JOURNAL_WRITE_FAILED`로 정리합니다. 에이전트가 작업 중 재시작되면 해당 작업을 `FAILED`/`AGENT_RESTARTED`로 기록하므로 운영자가 VM 상태를 확인한 뒤 새 ID로 다시 요청해야 합니다.
 

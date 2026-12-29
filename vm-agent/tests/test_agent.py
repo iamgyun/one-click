@@ -900,6 +900,78 @@ Add-Content -LiteralPath $log -Value ('2026-01-01T00:00:01.000Z -INFO vmware-vmx
         self.assertTrue(done["ready"])
         self.assertGreaterEqual(hits, 2)
 
+    def test_short_declared_body_is_retried_until_complete(self) -> None:
+        hits = 0
+        body = b'{"ready":true}'
+
+        class PartialReady(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                nonlocal hits
+                hits += 1
+                self.send_response(200)
+                self.send_header(
+                    "Content-Length", str(len(body) + (2 if hits == 1 else 0))
+                )
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.close_connection = True
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), PartialReady)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        config = replace(
+            self.config, ready_url=f"http://127.0.0.1:{server.server_address[1]}/ready"
+        )
+        self.agent.readiness = agent_module.Readiness(config, self.vmrun, self.drain)
+        self.agent.reset("reset_http_003")
+        done = self._wait("reset_http_003", "SUCCEEDED")
+        self.assertTrue(done["ready"])
+        self.assertGreaterEqual(hits, 2)
+
+    def test_persistently_short_declared_body_never_marks_ready(self) -> None:
+        hits = 0
+        body = b'{"ready":true}'
+
+        class PartialReady(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                nonlocal hits
+                hits += 1
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body) + 2))
+                self.end_headers()
+                self.wfile.write(body)
+                self.wfile.flush()
+                self.close_connection = True
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), PartialReady)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        config = replace(
+            self.config,
+            ready_url=f"http://127.0.0.1:{server.server_address[1]}/ready",
+            ready_timeout=0.15,
+        )
+        self.agent.config = config
+        self.agent.readiness = agent_module.Readiness(config, self.vmrun, self.drain)
+        self.agent.reset("reset_http_004")
+        failed = self._wait("reset_http_004", "FAILED")
+        self.assertEqual(failed["error"], "READY_TIMEOUT")
+        self.assertFalse(failed["ready"])
+        self.assertGreaterEqual(hits, 1)
+
     def test_trickling_ready_response_stops_at_absolute_deadline(self) -> None:
         class TricklingReady(BaseHTTPRequestHandler):
             def do_GET(self) -> None:

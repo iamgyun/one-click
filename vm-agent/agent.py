@@ -325,7 +325,23 @@ class Readiness:
             response = connection.getresponse()
             if response.status != 200:
                 return False
-            body = response.read(512)
+            lengths = response.headers.get_all("Content-Length", [])
+            if len(lengths) > 1 or (response.chunked and lengths):
+                return False
+            if lengths:
+                declared = lengths[0].strip()
+                if re.fullmatch(r"[0-9]+", declared) is None:
+                    return False
+                length = int(declared)
+                if not 1 <= length <= 512:
+                    return False
+                body = response.read(length)
+                if len(body) != length:
+                    return False
+            else:
+                body = response.read(513)
+                if not body or len(body) > 512:
+                    return False
             return time.monotonic() < deadline and json.loads(body).get("ready") is True
         except (OSError, http.client.HTTPException, ValueError, AttributeError):
             return False
