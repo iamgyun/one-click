@@ -63,6 +63,7 @@ $restored.csrf_token -eq $bootstrap.csrf_token
 | `PUBLIC_ORIGIN` | `http://127.0.0.1:8000` | 브라우저의 표준 HTTP(S) Origin. 소문자 호스트, 기본 포트 생략, 경로·마지막 `/` 없이 지정 |
 | `COOKIE_SECURE` | `true` | `false`는 development/test의 루프백 Origin에서만 허용. 예제 `.env`의 false는 로컬 전용 |
 | `BROWSER_SESSION_TTL_SECONDS` | `86400` | 참가자 수명, 60~604800초. 재요청으로 연장하지 않음 |
+| `SESSION_DURATION_SECONDS` | `1200` | ACTIVE 사용권의 체험 시간, 60~7200초. 실제 만료·자동 복원은 #7의 서버 수명 관리가 연결되어야 적용됨 |
 | `PREPARATION_TIMEOUT_SECONDS` | `60` | 새 사용권의 준비 기한, 1~600초 |
 | `INTERNAL_AUTH_TOKEN` | 빈 값 | 신뢰 프록시 전용 비밀값, 공백·제어 문자 없는 최소 32자 표시 가능한 ASCII. 빈 값이면 내부 화면 인증을 항상 거부 |
 | `VNC_PASSWORD` | 빈 값 | 선택적인 체험용 VNC 암호. 현재 ACTIVE 소유자의 화면 접속 응답에만 포함 |

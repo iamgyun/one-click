@@ -3,6 +3,8 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import useSession from '../src/experience/useSession.js';
+import { entryView, recordingConsentRequired, startView } from '../src/shared/recordingFeature.js';
+import { saveEntryConsent, saveVmConnection, saveVmConsent } from '../src/shared/tabSession.js';
 
 const start = Date.parse('2027-01-01T09:00:00Z');
 const ready = { state: 'READY', available: true };
@@ -22,7 +24,7 @@ function deferred() {
 }
 
 // Run the real hook and its effects without rendering a desktop or opening a network connection.
-async function mountSession(t, routes) {
+async function mountSession(t, routes, options = { requiresRecordingConsent: true }, environment = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: start });
   const defaults = {
     '/api/browser-session': { csrf_token: 'test' },
@@ -36,18 +38,33 @@ async function mountSession(t, routes) {
 
   // A null-rendering React root only needs an event target and its owner document.
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  globalThis.window = { setInterval, clearInterval, setTimeout, clearTimeout, HTMLIFrameElement: class {} };
+  const entries = new Map();
+  globalThis.sessionStorage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+    removeItem: key => entries.delete(key),
+  };
+  globalThis.window = {
+    setInterval, clearInterval, setTimeout, clearTimeout, HTMLIFrameElement: class {},
+    performance: { getEntriesByType: type => type === 'navigation' ? [{ type: environment.navigationType ?? 'navigate' }] : [] },
+  };
+  if (environment.existingConsentLeaseId) {
+    saveEntryConsent(true);
+    saveVmConsent(environment.existingConsentLeaseId);
+  }
+  if (environment.existingConnectionLeaseId) saveVmConnection(environment.existingConnectionLeaseId);
   const root = createRoot(Object.assign(new EventTarget(), {
     nodeType: 1, tagName: 'DIV', ownerDocument: new EventTarget(),
   }));
   let current;
   function Probe() {
-    current = useSession();
+    current = useSession(options);
     return null;
   }
   t.after(async () => {
     await act(async () => root.unmount());
     delete globalThis.window;
+    delete globalThis.sessionStorage;
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   });
   await act(async () => root.render(createElement(Probe)));
@@ -55,9 +72,152 @@ async function mountSession(t, routes) {
     get state() { return current; },
     tick: ms => act(async () => t.mock.timers.tick(ms)),
     confirm: () => act(async () => current.confirmConsent()),
+    connect: () => act(async () => current.connectDesktop()),
     end: () => act(async () => current.endSession()),
+    get storedConnection() { return entries.get('oneclick-vm-connection-lease') ?? null; },
   };
 }
+
+test('only an explicit false build flag skips input recording consent', () => {
+  for (const value of [undefined, '', 'TRUE', 'true ', 'FALSE', 'false ', '1', 'true']) {
+    assert.equal(recordingConsentRequired(value), true, String(value));
+  }
+  assert.equal(recordingConsentRequired('false'), false);
+  assert.equal(startView(false), 'experience');
+  assert.equal(entryView('#experience', false, false), 'experience');
+  for (const value of [undefined, '', 'TRUE', 'true ']) {
+    const requiresConsent = recordingConsentRequired(value);
+    assert.equal(startView(requiresConsent), 'consent');
+    assert.equal(entryView('#experience', false, requiresConsent), 'consent');
+  }
+  assert.equal(entryView('#experience', true, true), 'experience');
+  assert.equal(entryView('', true, true), 'home');
+});
+
+test('report demo starts and reconnects without keylogger consent', async t => {
+  let starts = 0;
+  const routes = {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': () => {
+      starts++;
+      routes['/api/availability'] = active;
+      routes['/api/session/current'] = currentSession(120);
+      return currentSession(120);
+    },
+  };
+  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
+  assert.equal(app.state.canBegin, true);
+  await app.confirm();
+  assert.equal(starts, 1);
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.needsConsent, false);
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.storedConnection, 'first');
+  await app.tick(4000);
+  assert.equal(app.state.needsConsent, false);
+  assert.equal(app.state.desktopAllowed, true);
+});
+
+test('a new tab does not connect to an active report demo until clicked', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+  }, { requiresRecordingConsent: false });
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.needsConnection, true);
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.storedConnection, null);
+  await app.connect();
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.storedConnection, 'first');
+});
+
+test('a duplicated tab with copied sessionStorage still waits for a click', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+  }, { requiresRecordingConsent: true }, {
+    navigationType: 'navigate',
+    existingConsentLeaseId: 'first',
+    existingConnectionLeaseId: 'first',
+  });
+  assert.equal(app.state.needsConsent, false);
+  assert.equal(app.state.needsConnection, true);
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.storedConnection, null);
+  await app.connect();
+  assert.equal(app.state.desktopAllowed, true);
+});
+
+test('reloading the original tab resumes only its matching lease', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+  }, { requiresRecordingConsent: false }, {
+    navigationType: 'reload',
+    existingConnectionLeaseId: 'first',
+  });
+  assert.equal(app.state.needsConnection, false);
+  assert.equal(app.state.desktopAllowed, true);
+  await app.tick(4000);
+  assert.equal(app.state.desktopAllowed, true);
+});
+
+test('failed end request leaves an active lease disconnected until an explicit reconnect', async t => {
+  const routes = {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+    '/api/session/end': () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE' } }, { status: 503 }),
+  };
+  const app = await mountSession(t, routes, { requiresRecordingConsent: false });
+  await app.connect();
+  assert.equal(app.state.desktopAllowed, true);
+  await app.end();
+  assert.equal(app.state.phase, 'active');
+  assert.equal(app.state.failure, 'endFailed');
+  assert.equal(app.state.needsConnection, true);
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.storedConnection, null);
+  await app.tick(4000);
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.state.failure, 'endFailed');
+  await app.connect();
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.state.failure, null);
+});
+
+test('recording consent reconnection clears a stale end failure after a failed end', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': active,
+    '/api/session/current': () => currentSession(120),
+    '/api/session/end': () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE' } }, { status: 503 }),
+  }, { requiresRecordingConsent: true });
+  assert.equal(app.state.needsConsent, true);
+  await app.confirm();
+  assert.equal(app.state.desktopAllowed, true);
+  await app.end();
+  assert.equal(app.state.failure, 'endFailed');
+  assert.equal(app.state.desktopAllowed, false);
+  assert.equal(app.state.needsConsent, true);
+  await app.confirm();
+  assert.equal(app.state.desktopAllowed, true);
+  assert.equal(app.state.failure, null);
+});
+
+test('an invalid reconnect action does not clear an unrelated start failure', async t => {
+  const app = await mountSession(t, {
+    '/api/availability': ready,
+    '/api/session/current': { session: null },
+    '/api/session/start': () => Response.json({ error: { code: 'UPSTREAM_UNAVAILABLE' } }, { status: 503 }),
+  }, { requiresRecordingConsent: false });
+  await app.confirm();
+  assert.equal(app.state.phase, 'available');
+  assert.equal(app.state.failure, 'startFailed');
+  await app.connect();
+  assert.equal(app.state.failure, 'startFailed');
+  assert.equal(app.state.desktopAllowed, false);
+});
 
 for (const seconds of [20, 5]) {
   test(`slow availability cannot rewind a timer with ${seconds} seconds left`, async t => {
