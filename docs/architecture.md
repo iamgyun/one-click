@@ -1,6 +1,6 @@
 # 구조 설계
 
-상태: 구현 전 제안. VMware 제품 종류와 버전은 팀에서 확인해야 합니다. 여기서는 Windows 호스트의 VMware Workstation Pro를 가정합니다.
+아래는 초기 배포 설계의 대안 구성입니다. 현재 구현한 Pages·Funnel → FastAPI의 인증된 WebSocket → 고정 TCP 릴레이 경로와 실행 설정은 [인프라 안내](../infra/README.md)를 기준으로 합니다. 별도 websockify를 사용하려면 수명 관리의 연결 종료 확인까지 통합해야 합니다.
 
 ## 배치
 

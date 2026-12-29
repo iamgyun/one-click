@@ -1,43 +1,52 @@
 # 인프라
 
-서버 배포 주 담당: @taehyeon-git. VM·스냅샷 준비는 @iamgyun, 화면 중계 연결은 @harold820이 담당합니다. 현재 배포 설정과 실행 스크립트는 없습니다. [담당 이슈](../docs/team-plan.md)에 따라 아래 항목을 실제 환경에 맞춰 구현합니다.
+배포 주 담당: @taehyeon-git. VM·스냅샷은 @iamgyun, 에이전트는 @harold820과 협업합니다. #27의 Pages 중계·Windows loopback relay와 #28의 호스트 에이전트 위에 #7 수명 관리와 화면 중계를 연결합니다.
 
-## 포트 계획
-
-| 위치 | 포트 | 접근 범위 |
-| --- | --- | --- |
-| Nginx | 443 | 참가자의 HTTPS/WSS |
-| FastAPI | 8000 | 서버 내부 |
-| websockify | 6080 | Nginx에서만 |
-| VMware 호스트 VNC | 5901 | 지정된 웹 서버의 사설 연결만 |
-| 호스트 에이전트 | 9000 | 지정된 웹 서버의 사설 연결만 |
-
-인증서 발급/갱신에 필요한 경로는 선택한 방식에 맞춰 별도로 설정합니다. 실제 IP, 토큰과 인증서 개인키를 커밋하지 않습니다.
-
-## 설정 순서
-
-1. VMware 제품·버전, VMX 경로와 clean 스냅샷을 확인합니다.
-2. Workstation VNC를 켜고 호스트 포트를 지정합니다.
-3. 웹 서버와 호스트를 Tailscale로 연결하고 기본 허용 정책을 점검합니다. 허용 대상을 필요한 두 포트와 서버로 제한합니다.
-4. websockify가 호스트의 사설 VNC 주소로 연결되도록 구성합니다.
-5. Nginx에서 `/api/*`, `/ws/desktop`과 정적 페이지를 라우팅합니다.
-6. 화면 경로에 `auth_request`를 적용하고 Cookie, Origin, 원본 URI를 내부 인증 API에 전달합니다.
-7. WebSocket Upgrade 헤더와 연결 유지 설정을 적용합니다.
-8. 참가자 만료 시 기존 연결과 websockify 하위 프로세스까지 정리하는 절차를 검증합니다.
-
-websockify의 명령 형태:
+## 기본 연결 경로
 
 ```text
-websockify 127.0.0.1:6080 <VMware-호스트의-사설-IP>:5901
+브라우저 React/noVNC
+  ↕ 같은 Origin의 HTTPS / WSS
+Cloudflare Pages Functions (/api/*, /ws/desktop 허용 목록)
+  ↕ 고정 Funnel origin, 서버 Secret으로 X-Edge-Secret 덮어쓰기
+FastAPI 127.0.0.1:8000
+  ├─ /api/* → SQLite 세션·수명 관리
+  ├─ /ws/desktop → 서버 소유 WebSocket/TCP bridge
+  │                   → 고정 VNC_HOST:VNC_PORT
+  │                   → Windows 127.0.0.1:5905 relay → VMware 127.0.0.1:5903
+  └─ 사설 HTTP + Bearer → Windows 호스트 에이전트 :9000 → 고정 clean 복원
 ```
 
-게스트 IP와 호스트 IP를 혼동하지 않습니다. 컨테이너로 배포한다면 `127.0.0.1`은 해당 컨테이너를 가리키므로 서비스 간 주소를 별도로 설정해야 합니다.
+WSL 백엔드에서 Windows loopback relay를 쓰는 구성은 mirrored networking이 전제입니다. [프론트 연결 안내](../frontend/README.md), [호스트 에이전트](../vm-agent/README.md)를 함께 확인합니다. 게스트 주소와 VMware 호스트 주소를 구분하며, 컨테이너의 `127.0.0.1`은 해당 컨테이너임을 확인합니다.
 
-## 완료 시 추가할 자료
+Pages의 `/ws/desktop`은 **FastAPI의 같은 경로로 직접 중계**합니다. 별도 websockify로 우회하면 백엔드가 기존 연결을 닫았음을 확인할 수 없습니다. Nginx를 사용하는 경우에도 `/api/*`와 `/ws/desktop`을 같은 FastAPI로 전달하며 WebSocket Upgrade·원본 Origin·쿠키를 보존합니다.
 
-- 실제 배포 형태에 맞는 Nginx 설정과 서비스 실행 설정.
-- 설치된 의존성 버전과 재현 방법.
-- 서비스 시작·중지·로그 확인 방법.
-- 초기화 실패 시 운영자 복구 절차.
+이전 별도 서버 websockify → VMware 사설 주소:5901 구성은 대안 설계입니다. 사용하려면 인증뿐 아니라 기존 연결의 종료·완료 확인을 #7과 통합한 뒤 검증해야 합니다. [VM 로컬 기준](../docs/vm-clean-baseline.md)의 loopback:5903과 혼용하지 않습니다.
 
-설정 샘플을 추가할 때 동작하지 않는 인증 경로를 임시로 우회한 상태로 공개 배포하지 않습니다.
+## 설정과 실행 순서
+
+1. 공개 참가자 접속 전 #26의 공유·클립보드·드래그 격리를 적용하고 실제 VM 사전 점검을 통과시킵니다.
+2. 참가자가 없을 때 검증한 `clean` 스냅샷과 게스트 앱 준비 서비스를 마련합니다. 준비 URL은 복원 후 실제로 응답해야 합니다.
+3. Windows relay와 호스트 에이전트를 실행합니다. VNC는 loopback, 에이전트는 지정 백엔드가 접근 가능한 사설/루프백·Tailnet에만 수신합니다.
+4. [백엔드 설정](../backend/README.md)에 고정 호스트·토큰·VNC 대상과 `LIFECYCLE_ENABLED=true`를 지정하고, 마이그레이션 후 단일 worker로 실행합니다. 시작 시 실제 초기화가 실행될 수 있습니다.
+5. Pages에 고정 origin과 `ORIGIN_SHARED_SECRET`을 Secret으로 지정하고 백엔드에도 같은 값을 설정합니다. Pages는 브라우저의 `X-Edge-Secret`을 서버 값으로 덮어씁니다. 직접 origin 접근도 같은 secret을 검사합니다.
+6. `PUBLIC_ORIGIN`을 참가자가 쓰는 Pages HTTPS Origin으로 맞추고 `COOKIE_SECURE=true`를 유지합니다. 실제 토큰·개인 키·환경값은 저장소나 `VITE_*`에 넣지 않습니다.
+7. 서버가 자체 요청한 초기화의 `SUCCEEDED`/`ready:true`를 확인해 READY가 된 뒤 같은 Origin의 QR 주소로 접속합니다.
+
+## 종료와 장애 경계
+
+종료 API와 서버 만료 감시는 사용권을 무효화하고 `RESETTING`으로 전환합니다. FastAPI는 소유한 WebSocket/VNC 작업을 종료하고 정리를 확인한 뒤에만 에이전트 초기화를 요청합니다. 응답 유실 시 같은 작업 ID를 사용하며 health 준비 응답만으로 다음 참가자를 배정하지 않습니다.
+
+백엔드가 재시작되면 진행 중 사용권은 중단 기록으로 남고 기존 초기화 작업을 복구합니다. 실패·기한 초과는 ERROR로 남습니다. 운영자가 원인을 해결한 뒤 로컬에서 `uv run --locked python -m app.lifecycle_cli retry-reset`으로 새 작업을 예약합니다. 실행 중인 worker가 성공을 확인하기 전까지 재배정하지 않습니다.
+
+한 로컬 SQLite를 사용하는 수명 관리 프로세스는 하나만 실행합니다. 여러 서버나 다른 DB로 같은 VM을 동시에 관리하지 않습니다. VNC·에이전트·게스트 준비 서비스는 공인망에 직접 열지 않고 지정 운영 경로만 허용합니다.
+
+## 배포 완료 전 확인
+
+- 실제 HTTPS/WSS·Pages/Funnel 경로, 인증서와 서비스 시작·중지·장애 복구 절차.
+- 직접 종료·시간 만료·연결 끊김 유예 각각에서 기존 화면/TCP 연결 종료 후 복원이 시작되는지 확인.
+- 복원 후 이전 참가자의 게스트 데이터·열린 화면이 초기 상태이며 다음 참가자가 조작할 수 있는지 확인.
+- 에이전트·백엔드 재시작과 초기화 실패 후 재배정 차단·운영 복구 확인.
+- 게임 점수는 #13, 전체 게임은 #14, 공개 배포 완료는 #15, 연속 체험은 #16에서 검증.
+
+자동 테스트는 실제 VM 복원·입력 제거의 현장 검증을 대신하지 않습니다. 결과는 [시연 체크리스트](../docs/demo-checklist.md)에 기록합니다.

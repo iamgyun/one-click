@@ -54,3 +54,15 @@ class VncCredentials(BaseModel):
 class DesktopAccessResponse(BaseModel):
     websocket_url: str
     vnc_credentials: VncCredentials | None = None
+
+
+class LifecycleResult(BaseModel):
+    status: Literal["interrupted", "reset_failed"]
+    session_id: UUID
+    lease_id: UUID
+    reason: str | None
+    scoring_pending: Literal[True] = True
+
+
+class LifecycleResultResponse(BaseModel):
+    result: LifecycleResult | None

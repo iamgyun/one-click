@@ -24,6 +24,16 @@ class Settings(BaseSettings):
     browser_session_ttl_seconds: int = Field(default=86400, ge=60, le=604800)
     preparation_timeout_seconds: int = Field(default=60, ge=1, le=600)
     session_duration_seconds: int = Field(default=1200, ge=60, le=7200)
+    lifecycle_enabled: bool = False
+    lifecycle_poll_seconds: float = Field(default=1.0, ge=0.05, le=30, allow_inf_nan=False)
+    reconnect_grace_seconds: int = Field(default=60, ge=1, le=600)
+    reset_timeout_seconds: int = Field(default=600, ge=1, le=1800)
+    host_agent_base_url: str = "http://127.0.0.1:9000"
+    host_agent_token: SecretStr = SecretStr("")
+    host_agent_timeout_seconds: float = Field(default=5, ge=0.1, le=30, allow_inf_nan=False)
+    vnc_host: str = "127.0.0.1"
+    vnc_port: int = Field(default=5905, ge=1, le=65535)
+    origin_shared_secret: SecretStr = SecretStr("")
     internal_auth_token: SecretStr = SecretStr("")
     vnc_password: SecretStr = SecretStr("")
 
@@ -59,6 +69,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 "INTERNAL_AUTH_TOKEN must contain at least 32 visible ASCII characters."
             )
+        from app.host_agent import validate_agent_url
+
+        validate_agent_url(self.host_agent_base_url)
+        validate_agent_url(f"http://{self.vnc_host}:{self.vnc_port}")
+        for secret in (self.host_agent_token, self.origin_shared_secret):
+            value = secret.get_secret_value()
+            if value and (len(value) < 32 or any(not 33 <= ord(c) <= 126 for c in value)):
+                raise ValueError("Service secrets require at least 32 visible ASCII characters.")
+        if self.lifecycle_enabled and not self.host_agent_token.get_secret_value():
+            raise ValueError("Lifecycle management requires HOST_AGENT_TOKEN.")
         return self
 
     @field_validator("database_path")

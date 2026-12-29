@@ -2,9 +2,9 @@
 
 주 담당: @taehyeon-git. 보조: @harold820 (VM 에이전트·연동), @iamgyun (상태 전이·결과 API).
 
-Python 3.14 + FastAPI + SQLite + SQLAlchemy + Alembic을 사용합니다. 의존성은 **uv 0.14.0과 `uv.lock`**으로 관리합니다. #1의 실행 기반 위에 #5의 익명 쿠키 인증·CSRF·Origin 검증, 단일 VM 사용권 배정과 화면 인증을 구현합니다. 실제 VM 준비·활성화, 화면 중계, 종료·자동 복원은 후속 이슈에서 연결합니다.
+Python 3.14 + FastAPI + SQLite + SQLAlchemy + Alembic을 사용합니다. 의존성은 **uv 0.14.0과 `uv.lock`**으로 관리합니다. 참가자 인증·단일 사용권에 더해 #7의 준비 확인·ACTIVE 전환·종료·만료·재접속 유예·초기화 작업을 구현합니다. FastAPI가 `/ws/desktop`의 실제 WebSocket/TCP 연결을 관리하며, 기존 화면 연결을 종료한 뒤에만 호스트 복원을 요청합니다.
 
-#5의 선행 이슈는 [PR #18](https://github.com/taehyeon-git/one-click/pull/18)에서 구현한 #1입니다. 실제 VM 준비와 연결 수명은 #6·#7에서 이어집니다.
+#27의 Pages·VNC 릴레이와 #28의 호스트 에이전트 계약을 사용합니다. 실제 VMware 환경의 복원·게스트 준비 URL·참가자 데이터 제거는 별도 현장 검증 대상입니다.
 
 ## 로컬 실행
 
@@ -28,7 +28,7 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 - DB 준비 확인: <http://127.0.0.1:8000/api/ready>
 - Swagger UI: <http://127.0.0.1:8000/docs>
 
-개발 서버는 로컬 PC에서 확인하는 용도입니다. 휴대폰 QR 접속, HTTPS, 프론트엔드와 VM 화면 연결은 아직 제공하지 않습니다.
+예제는 `LIFECYCLE_ENABLED=false`로 실제 VM 호출·화면 중계를 비활성화합니다. VM 없이 참가자 API를 확인하는 개발 모드입니다. 실제 운영에서는 아래 설정을 명시적으로 활성화하고 단일 worker로 실행합니다.
 
 ## VM 없이 참가자 세션 확인
 
@@ -49,7 +49,41 @@ $restored.csrf_token -eq $bootstrap.csrf_token
 
 새 DB에서는 현재 체험이 `null`, VM은 `RESETTING`, 사용 가능 여부는 `false`입니다. 마지막 값은 같은 참가자의 CSRF 토큰을 복구했으므로 `True`입니다. 다른 `WebRequestSession`으로 bootstrap하면 새 참가자가 됩니다. 시작 요청은 `Origin`, `X-CSRF-Token`, `Idempotency-Key`와 `{"scenario":"incident-response"}`가 필요하지만 초기 VM은 409 `VM_NOT_READY`로 거부합니다.
 
-테스트는 격리된 DB에서 VM 준비·활성화를 구성해 배정과 화면 인증을 검증합니다. 공개 상태 변경 API나 VM이 준비됐다고 가정하는 자동 전환은 없습니다. 실제 운영 상태 전환은 #6·#7에서 호스트 준비 확인과 연결 정리를 연결해야 합니다.
+테스트는 가짜 에이전트·합성 TCP·임시 DB로 상태 전이를 검증합니다. 공개 상태 변경 API나 VM이 준비됐다고 가정하는 자동 전환은 없습니다. 실제 수명 관리 활성화는 호스트를 변경할 수 있으므로 체험 VM·에이전트와 고정 연결 대상을 먼저 확인합니다.
+
+## 실제 VM 연결과 수명 관리
+
+1. [호스트 에이전트](../vm-agent/README.md), `clean` 스냅샷, 게스트 앱의 준비 서비스를 확인합니다. 에이전트의 준비 URL은 복원 후 실제로 응답해야 합니다.
+2. `backend/.env`에 고정 `HOST_AGENT_BASE_URL`, 에이전트와 같은 `HOST_AGENT_TOKEN`, `VNC_HOST`·`VNC_PORT`를 지정하고 `LIFECYCLE_ENABLED=true`로 설정합니다.
+3. 마이그레이션 후 한 프로세스·한 worker로 실행합니다. 활성화 상태에서는 자동 reload를 사용하지 않습니다.
+
+```powershell
+uv run --locked alembic upgrade head
+uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
+```
+
+시작 시 기존 사용권을 무효화하고 자체 `clean` 복원 작업을 요청합니다. 같은 로컬 SQLite를 사용하는 다른 수명 관리 프로세스는 잠금으로 시작을 거부합니다. 여러 worker·여러 서버가 같은 VM을 관리하는 구성은 지원하지 않습니다.
+
+- 자체 초기화 작업의 `SUCCEEDED`와 `ready:true`를 확인해야 `READY`로 전환합니다. health의 준비 응답만으로 복원 완료를 가정하지 않습니다.
+- 배정 후 `PREPARING`에서 에이전트 준비를 확인하고 `ACTIVE`로 전환할 때 서버가 1,200초(20분)의 만료 시각을 한 번 설정합니다. 새로고침·재접속은 이를 연장하지 않습니다.
+- 처음 화면에 연결하지 않거나 연결이 끊기면 기본 60초 유예를 적용합니다. 같은 사용권으로 복귀하면 이어가며, 유예가 지나면 종료·복원합니다.
+- 연결 해제 기록이 DB 잠금으로 실패하면 최초 끊김 시각을 보존해 worker가 재시도합니다. 재접속은 이 기록을 먼저 반영하며, DB 복구 시점부터 유예를 다시 계산하지 않습니다.
+- 한 사용권의 새 제어 연결은 기존 연결을 종료하고 대체합니다. 직접 종료·만료 시 `RESETTING` 전환 → WebSocket/VNC 작업 종료 확인 → 에이전트 복원 → 준비 확인 순서로 처리합니다.
+- 초기화 ID와 기한을 DB에 저장합니다. 응답 유실 시 같은 ID를 재요청·조회하며, 서버 재시작도 진행 중 ID를 보존합니다. 실패·기한 초과는 `ERROR`로 남고 새 참가자를 받지 않습니다.
+
+에이전트의 알려진 초기화 실패 코드(`VMRUN_TIMEOUT`, `VNC_CLIENTS_ACTIVE`, `READY_TIMEOUT` 등)는 내부 작업의 `error_code`에 보존합니다. 알 수 없는 코드는 `RESET_FAILED`로 기록하며, 참가자 결과 API에는 내부 코드 대신 일반화된 복원 상태만 반환합니다.
+
+운영자가 원인을 해결한 뒤 서버와 같은 DB·환경을 사용하는 로컬 터미널에서 실행합니다.
+
+```powershell
+uv run --locked python -m app.lifecycle_cli retry-reset
+```
+
+이 명령은 `ERROR`에서만 새 초기화 작업을 예약합니다. 실행 중인 worker가 처리하고, 성공 확인 전까지 READY로 바꾸지 않습니다. 임의 VM·경로·명령을 지정하는 옵션은 없습니다.
+
+화면 연결 종료가 확인되지 않으면 복원을 요청하지 않습니다. 서버 종료 중에도 정리를 확인할 수 없으면 런타임 잠금을 유지하고 오류로 종료합니다. 이 경우 이전 백엔드 프로세스가 완전히 끝났는지 확인한 뒤 재시작하고 복구를 진행합니다.
+
+기본 화면 경로는 `Pages → Funnel → FastAPI /ws/desktop → Windows relay 5905 → VMware VNC 5903`입니다. WSL은 mirrored networking 전제를 확인합니다. [인프라 안내](../infra/README.md)를 따르고 `/ws/desktop`을 독립 websockify로 우회하지 않습니다. 우회 연결은 백엔드가 종료 완료를 보장할 수 없습니다.
 
 ## 설정
 
@@ -63,8 +97,17 @@ $restored.csrf_token -eq $bootstrap.csrf_token
 | `PUBLIC_ORIGIN` | `http://127.0.0.1:8000` | 브라우저의 표준 HTTP(S) Origin. 소문자 호스트, 기본 포트 생략, 경로·마지막 `/` 없이 지정 |
 | `COOKIE_SECURE` | `true` | `false`는 development/test의 루프백 Origin에서만 허용. 예제 `.env`의 false는 로컬 전용 |
 | `BROWSER_SESSION_TTL_SECONDS` | `86400` | 참가자 수명, 60~604800초. 재요청으로 연장하지 않음 |
-| `SESSION_DURATION_SECONDS` | `1200` | ACTIVE 사용권의 체험 시간, 60~7200초. 실제 만료·자동 복원은 #7의 서버 수명 관리가 연결되어야 적용됨 |
+| `SESSION_DURATION_SECONDS` | `1200` | ACTIVE 전환부터의 전체 체험 시간, 60~7200초 |
 | `PREPARATION_TIMEOUT_SECONDS` | `60` | 새 사용권의 준비 기한, 1~600초 |
+| `LIFECYCLE_ENABLED` | `false` | 실제 에이전트 호출·화면 중계의 명시적 활성화 |
+| `LIFECYCLE_POLL_SECONDS` | `1` | 서버 상태 확인 주기 |
+| `RECONNECT_GRACE_SECONDS` | `60` | 화면 미연결·연결 끊김 유예 |
+| `RESET_TIMEOUT_SECONDS` | `600` | 연결 정리·초기화 전체 기한 |
+| `HOST_AGENT_BASE_URL` | `http://127.0.0.1:9000` | 고정 사설/루프백·Tailnet IPv4 HTTP(S) origin |
+| `HOST_AGENT_TOKEN` | 빈 값 | 활성화 시 필수. 에이전트와 같은 최소 32자 표시 가능 ASCII 토큰 |
+| `HOST_AGENT_TIMEOUT_SECONDS` | `5` | HTTP 호출당 제한 시간 |
+| `VNC_HOST` / `VNC_PORT` | `127.0.0.1` / `5905` | 고정 사설 IPv4 TCP 대상, 브라우저 요청으로 지정 불가 |
+| `ORIGIN_SHARED_SECRET` | 빈 값 | Pages와 같은 secret. 설정 시 HTTP/WS의 `X-Edge-Secret` 검사 |
 | `INTERNAL_AUTH_TOKEN` | 빈 값 | 신뢰 프록시 전용 비밀값, 공백·제어 문자 없는 최소 32자 표시 가능한 ASCII. 빈 값이면 내부 화면 인증을 항상 거부 |
 | `VNC_PASSWORD` | 빈 값 | 선택적인 체험용 VNC 암호. 현재 ACTIVE 소유자의 화면 접속 응답에만 포함 |
 
@@ -72,7 +115,7 @@ $restored.csrf_token -eq $bootstrap.csrf_token
 
 ## DB와 마이그레이션
 
-`alembic upgrade head`가 DB 디렉터리와 파일, `alembic_version`, `vm_slots`, `browser_sessions`, `experiences`, `start_keys`를 생성합니다. 기존 #1 DB에서도 이 명령으로 `0002_sessions`를 적용합니다. API 시작 시 자동 마이그레이션이나 `create_all()`은 실행하지 않습니다.
+`alembic upgrade head`로 `0003_lifecycle`까지 적용합니다. 참가자·체험·사용권에 더해 종료 이유·시각·재접속 기한, 초기화 작업과 참가자별 최신 종료 결과 포인터, 종료 요청 키를 저장합니다. 참가자 입력 원문은 저장하지 않습니다. API 시작 시 자동 마이그레이션이나 `create_all()`은 실행하지 않으며 수명 관리 활성화 시 준비되지 않은 DB는 시작을 거부합니다.
 
 - `vm_slots`는 `id = 1` 제약과 기본키로 **최대 한 행**만 허용합니다.
 - 최초 행은 `vm_id = demo-01`, `state = RESETTING`입니다. 실제 VM 준비를 확인하기 전에는 배정 가능한 `READY`로 간주하지 않습니다.
@@ -116,7 +159,7 @@ backend/
 
 후속 기능은 `app/api/`에 라우터를 추가하고 `application.py`에서 등록합니다. 오류는 `ApiError`와 공통 응답 형식을 사용하며, API 변경을 [API 계약](../docs/api.md)에 반영합니다.
 
-내부 화면 인증은 Nginx의 `internal` 인증 하위 요청으로만 연결합니다. 프록시는 원본 `Cookie`·`Origin`을 전달하고 `X-Original-URI`를 실제 화면 요청 URI로, `X-Internal-Auth`를 서버 전용 비밀값으로 덮어씁니다. 백엔드 포트는 신뢰 프록시의 사설 접근만 허용해야 합니다. 이 PR은 Nginx 설정이나 WebSocket 중계를 배포하지 않습니다. 모든 응답은 `no-store`이며 토큰·쿠키·VNC 암호 및 예외 상세를 로그에 남기지 않습니다.
+기본 화면 경로는 FastAPI의 `/ws/desktop`에서 직접 쿠키·Origin·소유권·만료를 확인합니다. 기존 `/internal/desktop-auth`는 선택적인 Nginx 내부 인증 계약으로 유지합니다. 백엔드 포트는 신뢰 프록시의 접근만 허용하고 Pages 경로에서는 서버 Secret을 일치시킵니다. 모든 응답은 `no-store`이며 토큰·쿠키·VNC 암호 및 예외 상세를 로그에 남기지 않습니다.
 
 ## 검증
 
@@ -136,9 +179,8 @@ GitHub Actions도 Windows와 Ubuntu에서 잠금 파일 설치, 위 검사와 �
 
 | 이슈 | 추가할 기능 |
 | --- | --- |
-| #6 | VMware 호스트 에이전트, 초기화 작업과 실제 준비 확인 |
-| #7 | ACTIVE 전환·만료 시각, 종료·초기화 상태 전이, 기존 WebSocket 종료와 중복 연결 정리 |
 | #9 | 통합 게임 단계·선택 이벤트 계약 |
-| #13 | 결과 저장과 조회 |
+| #13 | 게임 선택·설문·점수 저장과 결과 조회. 현재 API는 수명 관리 요약만 제공 |
+| #15·#16·#26 | 실제 배포, 연속 체험·복원·데이터 제거와 VM 격리 검증 |
 
-브라우저별 참가자 세션은 여러 개여도 VM 사용권은 한 번에 하나입니다. 현재 조회에는 아직 정리되지 않은 만료 상태가 남을 수 있지만, 화면 인증은 서버 시각으로 만료를 확인해 거부합니다. 연결 시점의 인증만으로 이미 열린 WebSocket이 종료되지는 않으므로 #7의 연결 정리 후에만 다음 참가자에게 배정해야 합니다.
+`GET /api/session/result`는 현재 `interrupted`/`reset_failed`, 종료 이유와 `scoring_pending:true`를 제공하며 퀴즈 점수를 저장했다고 표시하지 않습니다. 실제 VMware 복원·열린 화면과 참가자 데이터 제거는 [시연 체크리스트](../docs/demo-checklist.md)에 검증 커밋·환경·결과를 기록합니다.
