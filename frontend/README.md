@@ -67,7 +67,7 @@ PUBLIC_ORIGIN=http://127.0.0.1:5174 COOKIE_SECURE=false .venv/bin/uvicorn app.ma
 `frontend/` 폴더에서 실행합니다.
 
 ```bash
-node --test tests/experience.test.mjs tests/useSession.test.mjs
+node --test tests/experience.test.mjs tests/useSession.test.mjs tests/pages-proxy.test.mjs
 npm run build
 npm run preview
 ```
@@ -86,3 +86,7 @@ npm run preview
 - [`Desktop.jsx`](src/experience/Desktop.jsx) — VM 화면에 연결할 때 noVNC를 불러오고 연결과 재시도를 관리
 - [`src/shared/LanguageSwitcher.jsx`](src/shared/LanguageSwitcher.jsx), [`src/shared/translations.js`](src/shared/translations.js) — 언어 선택과 번역
 - [`src/pc/home/`](src/pc/home/), [`src/mobile/home/`](src/mobile/home/) — 화면 너비별 시작 화면 스타일. 모바일 스타일은 767px 이하에서 적용됩니다.
+
+## Cloudflare Pages 중계
+
+[`functions/`](functions/)는 같은 출처의 세션 API와 noVNC WebSocket을 고정된 Funnel Origin으로 전달합니다. Pages 빌드 설정, 비밀 변수와 서버 측 인증 조건은 [Pages VM 중계 안내](../docs/pages-vm-proxy.md)를 참고하세요. 팀 백엔드의 VM 준비·종료·복원 연동은 별도 작업입니다.

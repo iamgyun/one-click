@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     browser_session_ttl_seconds: int = Field(default=86400, ge=60, le=604800)
     preparation_timeout_seconds: int = Field(default=60, ge=1, le=600)
+    session_duration_seconds: int = Field(default=1200, ge=60, le=7200)
     internal_auth_token: SecretStr = SecretStr("")
     vnc_password: SecretStr = SecretStr("")
 

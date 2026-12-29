@@ -35,6 +35,15 @@ def test_invalid_environment_and_ephemeral_database_are_rejected() -> None:
         Settings(_env_file=None, database_path=":memory:")
 
 
+def test_active_lease_duration_is_twenty_minutes_by_default() -> None:
+    settings = Settings(_env_file=None)
+    assert settings.session_duration_seconds == 1200
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, session_duration_seconds=59)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, session_duration_seconds=7201)
+
+
 @pytest.mark.parametrize("source", ["environment", "dotenv"])
 def test_invalid_settings_do_not_print_values(
     source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
