@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -17,10 +19,10 @@ internal sealed class AnswerClient : IDisposable
     internal const string Version = "incident-response.v1";
     private static readonly string[] Questions = { "11", "12", "13", "14", "15", "18", "22", "23", "25", "26" };
     private readonly HttpClient http;
-    private readonly Func<DateTimeOffset> now;
+    private readonly Func<long> monotonicTicks;
     private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16384, RecursionLimit = 10 };
     private string token, session, lease, payload, requestKey, error;
-    private DateTimeOffset expires, retryUntil;
+    private long firstSendTicks;
     private object receipt;
     private bool disposed;
 
@@ -29,9 +31,9 @@ internal sealed class AnswerClient : IDisposable
 
     internal AnswerClient(string origin)
         : this(origin, new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
-               () => DateTimeOffset.UtcNow) { }
+               Stopwatch.GetTimestamp) { }
 
-    internal AnswerClient(string origin, HttpMessageHandler handler, Func<DateTimeOffset> clock)
+    internal AnswerClient(string origin, HttpMessageHandler handler, Func<long> monotonicTicks)
     {
         Uri root;
         if (!Uri.TryCreate(origin, UriKind.Absolute, out root) || root.Scheme != Uri.UriSchemeHttps ||
@@ -40,7 +42,7 @@ internal sealed class AnswerClient : IDisposable
         http = new HttpClient(handler) {
             BaseAddress = root, Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 16384
         };
-        now = clock;
+        this.monotonicTicks = monotonicTicks;
         State = "offline";
     }
 
@@ -84,6 +86,17 @@ internal sealed class AnswerClient : IDisposable
         if (!Guid.TryParseExact(Field<string>(map, key), "D", out id) || id == Guid.Empty)
             throw new InvalidDataException();
         return id.ToString("D");
+    }
+
+    // v1 timestamps are UTC. The server checks the lease on claim and on each new
+    // submission. A guest VM's wall clock may be wrong or jump after a snapshot.
+    private static void RequireUtcTimestamp(JsonMap map, string key)
+    {
+        string text = Field<string>(map, key);
+        DateTimeOffset value;
+        if (!Regex.IsMatch(text, @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|\+00:00)\z") ||
+            !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out value))
+            throw new InvalidDataException();
     }
 
     // Reject implicit conversions, extraneous fields and empty or duplicated choices.
@@ -194,9 +207,7 @@ internal sealed class AnswerClient : IDisposable
         string nextSession = Id(grant, "session_id"), nextLease = Id(grant, "lease_id");
         if (session != null && (session != nextSession || lease != nextLease))
             return SetState("offline", "PAIRING_SESSION_MISMATCH");
-        if (!DateTimeOffset.TryParse(Field<string>(grant, "expires_at"), System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal, out expires)) throw new InvalidDataException();
-        if (expires <= now()) return SetState("offline", "SESSION_EXPIRED");
+        RequireUtcTimestamp(grant, "expires_at");
         session = nextSession;
         lease = nextLease;
         token = bearer;
@@ -207,6 +218,7 @@ internal sealed class AnswerClient : IDisposable
     {
         var record = Field<JsonMap>(data, "submission");
         Id(record, "submission_id");
+        RequireUtcTimestamp(record, "submitted_at");
         if (Id(record, "session_id") != session || Id(record, "lease_id") != lease ||
             Field<string>(record, "contract_version") != Version || Field<string>(record, "status") != "submitted" ||
             Field<string>(record, "source") != "guide_choices") throw new InvalidDataException();
@@ -236,7 +248,6 @@ internal sealed class AnswerClient : IDisposable
     internal Task<object> SubmitAsync(string answersJson)
     {
         if (disposed || State != "paired") return Task.FromResult(Status());
-        if (expires <= now()) return Task.FromResult(SetState("offline", "SESSION_EXPIRED"));
         try { payload = Snapshot(answersJson); }
         catch (Exception ex)
         {
@@ -244,22 +255,27 @@ internal sealed class AnswerClient : IDisposable
             return Task.FromResult(SetState("paired", "VALIDATION_ERROR"));
         }
         requestKey = Guid.NewGuid().ToString("D");
-        retryUntil = now().AddSeconds(120);
+        firstSendTicks = monotonicTicks();
         SetState("sending");
         return PostAsync(false, payload);
     }
 
     // The request may already have committed. Never mint a new key, refresh the grant or
-    // mutate the body here, even if the local lease expires while waiting for a receipt.
+    // mutate the body here, even if the lease expires while waiting for a receipt.
+    private bool CanRetry()
+    {
+        return monotonicTicks() - firstSendTicks < 120L * Stopwatch.Frequency;
+    }
+
     private object Uncertain(string code)
     {
-        return SetState(now() < retryUntil ? "retry" : "checkWeb", code);
+        return SetState(CanRetry() ? "retry" : "checkWeb", code);
     }
 
     internal Task<object> RetryAsync()
     {
         if (disposed || State != "retry") return Task.FromResult(Status());
-        if (now() >= retryUntil) return Task.FromResult(SetState("checkWeb", "RECEIPT_TIMEOUT"));
+        if (!CanRetry()) return Task.FromResult(SetState("checkWeb", "RECEIPT_TIMEOUT"));
         SetState("sending");
         return PostAsync(false, payload, retry: true);
     }

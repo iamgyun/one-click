@@ -18,6 +18,15 @@ BRIDGE = """
 # Independent v1 fixture. The Windows host supplies session metadata and the request key.
 ANSWERS = {'11': [2], '12': [1], '13': [2], '14': [2], '15': [0], '18': [0],
            '22': [0, 1, 2], '23': [0], '25': [1], '26': [2]}
+RESULT_LABELS = {
+    'offline': ('임시 결과 · 미제출', 'Local result · Not submitted'),
+    'paired': ('임시 결과 · 미제출', 'Local result · Not submitted'),
+    'pairing': ('임시 결과 · 연결 중', 'Local result · Connecting'),
+    'sending': ('임시 결과 · 제출 중', 'Local result · Submitting'),
+    'retry': ('임시 결과 · 제출 미확인', 'Local result · Unconfirmed'),
+    'checkWeb': ('임시 결과 · 제출 미확인', 'Local result · Unconfirmed'),
+    'submitted': ('서버 확정 결과', 'Server-confirmed result'),
+}
 
 
 def open_game(browser, errors, *, bridge=True, url=URL, size=(400, 554)):
@@ -46,7 +55,13 @@ def status_text(page, state):
     assert panel.is_visible(), state
     status = panel.locator('#submissionStatus[role=status]').inner_text()
     assert status.strip() and 'undefined' not in status, status
-    assert bool(re.search('[가-힣]', status)) == (page.locator('html').get_attribute('lang') == 'ko'), status
+    lang = page.locator('html').get_attribute('lang')
+    assert bool(re.search('[가-힣]', status)) == (lang == 'ko'), status
+    if page.locator('#results').is_visible():
+        label = page.locator(f'#results .kicker .resultStatus[data-state="{state}"]')
+        assert label.is_visible(), state
+        ko, en = RESULT_LABELS[state]
+        assert label.text_content().strip() == (ko if lang == 'ko' else en), state
     assert panel.evaluate("""el => el.scrollWidth <= el.clientWidth + 1 &&
                             document.documentElement.scrollWidth <= innerWidth + 1"""), state
     return status
@@ -72,15 +87,27 @@ def locked(page):
 def exercise(page, lang):
     expected = []
 
-    def pair(*, reconnect=False, error=None):
+    def start_pair(*, reconnect):
         page.locator('#reconnectSession' if reconnect else '#connectSession').click()
         expected.append({'type': 'pair', 'lang': lang})
         status_text(page, 'pairing')
         assert not page.locator('.sessionPanel button:enabled, #begin:enabled').count()
+        assert page.evaluate('sent') == expected
+
+    def pair(*, reconnect=False, error=None):
+        start_pair(reconnect=reconnect)
         message = receive(page, 'offline' if error else 'paired', error=error)
         assert page.evaluate('sent') == expected
         assert not page.locator('#reconnectSession' if error else '#connectSession').count()
         return message
+
+    def cancel_reconnect():
+        original = status_text(page, 'paired')
+        start_pair(reconnect=True)
+        # Cancelling the native dialog returns the existing status without a new claim.
+        restored = receive(page, 'paired')
+        assert restored == original and page.locator('#reconnectSession').is_enabled()
+        assert page.evaluate('sent') == expected
 
     if lang == 'en':
         page.locator('.language').click()
@@ -90,10 +117,8 @@ def exercise(page, lang):
     for error in ('UNCONFIGURED', 'RATE_LIMITED', 'PAIRING_INVALID'):
         messages.add(pair(error=error))
     assert len(messages) == 4
-    connected = pair()
-    # Cancel in the native dialog returns the original paired state.
-    cancelled = pair(reconnect=True)
-    assert cancelled == connected
+    pair()
+    cancel_reconnect()
     assert page.locator('#begin').is_enabled()
     assert not page.locator('#submitAnswers').count()
     page.locator('#howto .howActions button[onclick="poster()"]').click()
@@ -104,12 +129,15 @@ def exercise(page, lang):
     page.evaluate(PLAY, route({23: 0}, replay=True))
     # Re-pairing at the results cannot submit or clear the replayed choices.
     choices = page.locator('#results .item').all_text_contents()
+    assert len(choices) == 10
     pair(reconnect=True, error='PAIRING_INVALID')
     assert not page.locator('#submitAnswers:enabled').count()
     pair()
     pair(reconnect=True)
+    # Cancel on the paired results screen, then submit the original ten answers and final choice.
+    cancel_reconnect()
     assert page.locator('#results .item').all_text_contents() == choices
-    assert page.evaluate('sent') == expected
+    assert page.locator('#submitAnswers').is_enabled()
     submit = {'type': 'submit', 'answers': ANSWERS, 'final_choice': {'28': [0]}}
     page.locator('#submitAnswers').evaluate('b => { b.click(); b.click(); }')
     expected.append(submit)
@@ -120,6 +148,7 @@ def exercise(page, lang):
     locked(page)
     page.locator('#retryAnswers').click()
     expected.append({'type': 'retry'})
+    status_text(page, 'sending')
     assert page.evaluate('sent') == expected
 
     # Deliberately differ from the local 90 / END 02 to check authoritative results.
@@ -130,6 +159,7 @@ def exercise(page, lang):
     assert not page.locator('#safety button[onclick="poster()"]:enabled').count()
     page.locator('#safetyBack').click()
     page.locator('.language').click()
+    status_text(page, 'submitted')
     page.evaluate("() => { rewind('11'); restart(); goBack(); logView(); poster(); }")
     locked(page)
     assert not page.locator('dialog[open], #retryAnswers:enabled').count()
@@ -143,6 +173,7 @@ def exercise(page, lang):
     if lang == 'en':
         page.locator('.language').click()
     page.evaluate(PLAY, route({22: [3, 1], 23: 0, 28: 1}))
+    status_text(page, 'offline')
     pair()
     submit = {'type': 'submit', 'answers': {**ANSWERS, '22': [1, 3]}, 'final_choice': {'28': [1]}}
     page.locator('#submitAnswers').click()
@@ -174,7 +205,9 @@ def main():
         for options in ({'bridge': False}, {'url': PREVIEW}):
             page = open_game(browser, errors, **options)
             page.evaluate(PLAY, route())
-            assert not page.locator('.sessionPanel').count()
+            assert not page.locator('.sessionPanel, .resultStatus').count()
+            page.locator('.language').click()
+            assert not page.locator('.sessionPanel, .resultStatus').count()
             assert not page.evaluate('window.sent || []')
             page.close()
         for lang, size in [('ko', (400, 554)), ('en', (345, 435))]:

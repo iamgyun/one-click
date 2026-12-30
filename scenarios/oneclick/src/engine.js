@@ -288,7 +288,7 @@ function results(){
  const points=receipt?'':`　 /　${r.points}${t('점',' pts')}`;
  return `<div class="item"><b>${r.id}　${tx(s.title)}${points}</b><p>${t('내 선택','You chose')}　${labelText(r.label)}</p>${r.points?'':`<p>${t('다시 고른다면','Consider')}　${tx(right.label)}</p>`}${s.mode==='multi'&&r.selected?connectionReview(s,r):''}${replay}</div>`;
  }).join('');
- main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${t('결과표','Results')}</div><h1>${tx(all[receipt?.ending_stage_id??ending.id].title)}</h1>
+ main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${submission.resultLabel()}</div><h1>${tx(all[receipt?.ending_stage_id??ending.id].title)}</h1>
  <div class="score">${score.total} <small>/ 100</small></div><div class="stats">${group(t('키로거와 계정 보호','Keyloggers and account safety'),score.account_protection)}${group(t('랜섬웨어 대응','Ransomware response'),score.ransomware_response)}</div>
  ${submission.panel(true)}
  <h2>${t('내일을 위한 한 가지','One thing for tomorrow')}</h2><p>${t('오늘 잃어버리면 가장 곤란할 파일을 마지막으로 백업에서 직접 열어 본 건 언제인가요?','Think of the file you’d hate most to lose today. When did you last open a copy of it from your backup?')}</p>

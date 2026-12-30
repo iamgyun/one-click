@@ -644,6 +644,9 @@ main:has(#safety){background:linear-gradient(110deg,#04101dea,#0c2035c4)}
 .sessionPanel button{flex:none;color:var(--a);border-color:#81e6cd88;font-weight:700}
 .sessionPanel button:hover:not(:disabled){background:#81e6cd22}
 #results:has(.sessionPanel) .stats{margin-bottom:0;border-bottom:0}
+#results .resultStatus{letter-spacing:0;color:#ffcf83}
+#results .resultStatus[data-state=submitted]{color:#85f3d5}
+@media(max-width:344px){#results .kicker:has(.resultStatus):before{display:none}}
 #results .sessionPanel{margin-top:0}
 #results .sessionPanel button{background:var(--a);color:var(--ink)}
 #results .sessionPanel button:hover{background:#fff}

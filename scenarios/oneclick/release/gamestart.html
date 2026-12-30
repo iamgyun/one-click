@@ -644,6 +644,9 @@ main:has(#safety){background:linear-gradient(110deg,#04101dea,#0c2035c4)}
 .sessionPanel button{flex:none;color:var(--a);border-color:#81e6cd88;font-weight:700}
 .sessionPanel button:hover:not(:disabled){background:#81e6cd22}
 #results:has(.sessionPanel) .stats{margin-bottom:0;border-bottom:0}
+#results .resultStatus{letter-spacing:0;color:#ffcf83}
+#results .resultStatus[data-state=submitted]{color:#85f3d5}
+@media(max-width:344px){#results .kicker:has(.resultStatus):before{display:none}}
 #results .sessionPanel{margin-top:0}
 #results .sessionPanel button{background:var(--a);color:var(--ink)}
 #results .sessionPanel button:hover{background:#fff}
@@ -909,6 +912,19 @@ const submission=(()=>{
      default:return t('웹에서 회차를 확인하고 다시 연결하세요.','Check your session on the web and reconnect.');
    }
  }
+ function resultLabel(){
+   if(!host)return t('결과표','Results');
+   let label;
+   switch(state){
+     case 'pairing':label=t('임시 결과 · 연결 중','Local result · Connecting');break;
+     case 'sending':label=t('임시 결과 · 제출 중','Local result · Submitting');break;
+     case 'retry':
+     case 'checkWeb':label=t('임시 결과 · 제출 미확인','Local result · Unconfirmed');break;
+     case 'submitted':label=t('서버 확정 결과','Server-confirmed result');break;
+     default:label=t('임시 결과 · 미제출','Local result · Not submitted');
+   }
+   return `<span class="resultStatus" data-state="${state}">${label}</span>`;
+ }
  function panel(atResults=false){
    if(!host)return '';
    let title, description='', id, label;
@@ -945,7 +961,7 @@ const submission=(()=>{
     <div id="submissionStatus" role="status" tabindex="-1"><b>${title}</b> ${description}</div>
     ${reconnect&&primary?`<div class="sessionActions">${reconnect}${primary}</div>`:reconnect||primary}</div>`;
  }
- return {panel,request,busy,locked,get receipt(){return receipt}};
+ return {panel,resultLabel,request,busy,locked,get receipt(){return receipt}};
 })();
 </script>
 <script>'use strict';
@@ -1238,7 +1254,7 @@ function results(){
  const points=receipt?'':`　 /　${r.points}${t('점',' pts')}`;
  return `<div class="item"><b>${r.id}　${tx(s.title)}${points}</b><p>${t('내 선택','You chose')}　${labelText(r.label)}</p>${r.points?'':`<p>${t('다시 고른다면','Consider')}　${tx(right.label)}</p>`}${s.mode==='multi'&&r.selected?connectionReview(s,r):''}${replay}</div>`;
  }).join('');
- main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${t('결과표','Results')}</div><h1>${tx(all[receipt?.ending_stage_id??ending.id].title)}</h1>
+ main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${submission.resultLabel()}</div><h1>${tx(all[receipt?.ending_stage_id??ending.id].title)}</h1>
  <div class="score">${score.total} <small>/ 100</small></div><div class="stats">${group(t('키로거와 계정 보호','Keyloggers and account safety'),score.account_protection)}${group(t('랜섬웨어 대응','Ransomware response'),score.ransomware_response)}</div>
  ${submission.panel(true)}
  <h2>${t('내일을 위한 한 가지','One thing for tomorrow')}</h2><p>${t('오늘 잃어버리면 가장 곤란할 파일을 마지막으로 백업에서 직접 열어 본 건 언제인가요?','Think of the file you’d hate most to lose today. When did you last open a copy of it from your backup?')}</p>

@@ -92,6 +92,19 @@ const submission=(()=>{
      default:return t('웹에서 회차를 확인하고 다시 연결하세요.','Check your session on the web and reconnect.');
    }
  }
+ function resultLabel(){
+   if(!host)return t('결과표','Results');
+   let label;
+   switch(state){
+     case 'pairing':label=t('임시 결과 · 연결 중','Local result · Connecting');break;
+     case 'sending':label=t('임시 결과 · 제출 중','Local result · Submitting');break;
+     case 'retry':
+     case 'checkWeb':label=t('임시 결과 · 제출 미확인','Local result · Unconfirmed');break;
+     case 'submitted':label=t('서버 확정 결과','Server-confirmed result');break;
+     default:label=t('임시 결과 · 미제출','Local result · Not submitted');
+   }
+   return `<span class="resultStatus" data-state="${state}">${label}</span>`;
+ }
  function panel(atResults=false){
    if(!host)return '';
    let title, description='', id, label;
@@ -128,5 +141,5 @@ const submission=(()=>{
     <div id="submissionStatus" role="status" tabindex="-1"><b>${title}</b> ${description}</div>
     ${reconnect&&primary?`<div class="sessionActions">${reconnect}${primary}</div>`:reconnect||primary}</div>`;
  }
- return {panel,request,busy,locked,get receipt(){return receipt}};
+ return {panel,resultLabel,request,busy,locked,get receipt(){return receipt}};
 })();

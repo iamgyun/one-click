@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -45,10 +46,10 @@ internal static class AnswerClientTests
     }
 
     private static object Claim(string version = AnswerClient.Version, string session = Session,
-                                string lease = Lease, string token = null)
+                                string lease = Lease, string token = null, string expiresAt = null)
     {
         return new { session_id = session, lease_id = lease, submission_token = token ?? Grant,
-            expires_at = Start.AddSeconds(30).ToString("o"), contract_version = version };
+            expires_at = expiresAt ?? Start.AddSeconds(30).ToString("o"), contract_version = version };
     }
 
     private static object Receipt(string lease = Lease)
@@ -63,7 +64,15 @@ internal static class AnswerClientTests
 
     private sealed class Server : HttpMessageHandler
     {
-        internal DateTimeOffset Now = Start;
+        internal long Ticks;
+        internal DateTimeOffset GuestTime = Start;
+
+        internal void Advance(int elapsedSeconds, int guestAdjustmentSeconds)
+        {
+            Ticks += Stopwatch.Frequency * elapsedSeconds;
+            GuestTime = GuestTime.AddSeconds(elapsedSeconds + guestAdjustmentSeconds);
+        }
+
         internal readonly List<string> Bodies = new List<string>();
         internal readonly List<string> Keys = new List<string>();
         internal Func<Task<HttpResponseMessage>> Next = () => Task.FromResult(Reply(200, Claim()));
@@ -112,7 +121,7 @@ internal static class AnswerClientTests
         foreach (string scenario in new[] { "reissue", "invalidCode", "revokedGrant" })
         {
             var server = new Server();
-            using (var client = new AnswerClient(Origin, server, () => server.Now))
+            using (var client = new AnswerClient(Origin, server, () => server.Ticks))
             {
                 Status(await client.ClaimAsync(Code));
                 Check(client.State == "paired", "initial pairing");
@@ -155,7 +164,7 @@ internal static class AnswerClientTests
     private static async Task TestRejectedRetry()
     {
         var server = new Server();
-        using (var client = new AnswerClient(Origin, server, () => server.Now))
+        using (var client = new AnswerClient(Origin, server, () => server.Ticks))
         {
             await client.ClaimAsync(Code);
             server.Next = () => { throw new TaskCanceledException(); };
@@ -172,6 +181,98 @@ internal static class AnswerClientTests
         }
     }
 
+    private static async Task TestServerTime()
+    {
+        // Keep the host's clock untouched. Shift the server's timestamps instead.
+        foreach (int skew in new[] { 60, 25 })
+        {
+            var server = new Server();
+            var serverTime = DateTimeOffset.UtcNow.AddSeconds(-skew);
+            var expires = serverTime.AddSeconds(skew == 60 ? 30 : 20);
+            server.Next = () => Task.FromResult(Reply(200, Claim(expiresAt: expires.ToString("o"))));
+            using (var client = new AnswerClient(Origin, server, () => server.Ticks))
+            {
+                await client.ClaimAsync(Code);
+                Check(client.State == "paired", "server accepted claim despite guest clock skew");
+                server.Next = () => Task.FromResult(Reply(201, Receipt()));
+                await client.SubmitAsync(Answers);
+                Check(server.Bodies.Count == 1 && client.State == "submitted", "guest time cannot block a valid POST");
+            }
+        }
+
+        var expired = new Server();
+        using (var client = new AnswerClient(Origin, expired, () => expired.Ticks))
+        {
+            expired.Next = () => Task.FromResult(Reply(200, Claim(expiresAt: "invalid")));
+            Check(Status(await client.ClaimAsync(Code)).Contains("INVALID_RESPONSE") &&
+                client.State == "offline", "malformed expiry cannot complete pairing");
+            expired.Next = () => Task.FromResult(Reply(200, Claim()));
+            await client.ClaimAsync(Code);
+            expired.Next = () => Task.FromResult(Reply(409, new { error = new { code = "SESSION_EXPIRED" } }));
+            Check(Status(await client.SubmitAsync(Answers)).Contains("SESSION_EXPIRED") &&
+                client.State == "checkWeb" && expired.Bodies.Count == 1, "respect server expiry");
+        }
+    }
+
+    private static async Task TestRetryWindow()
+    {
+        var server = new Server { Ticks = 600L * Stopwatch.Frequency };
+        using (var client = new AnswerClient(Origin, server, () => server.Ticks))
+        {
+            await client.ClaimAsync(Code);
+            server.Next = () => { throw new TaskCanceledException(); };
+            long start = server.Ticks;
+            await client.SubmitAsync(Answers);
+            // The old wall-clock deadline has passed, but only five seconds elapsed.
+            server.Advance(5, 120);
+            await client.RetryAsync();
+            Check(server.GuestTime > Start.AddSeconds(120) && client.State == "retry" &&
+                server.Bodies.Count == 2, "a forward guest clock adjustment cannot stop retry");
+            server.Ticks = start + 120L * Stopwatch.Frequency - 1;
+            await client.RetryAsync();
+            Check(server.Bodies.Count == 3 && server.Keys.Distinct().Count() == 1, "retry before deadline");
+            server.Ticks++;
+            Check(Status(await client.RetryAsync()).Contains("RECEIPT_TIMEOUT") &&
+                client.State == "checkWeb" && server.Bodies.Count == 3, "fixed deadline from first POST");
+        }
+    }
+
+    private static async Task TestReceiptTime()
+    {
+        foreach (int status in new[] { 201, 200 })
+        foreach (string bad in new[] { null, "bad", "2026-02-30T12:00:00Z", "2026-12-30", "2026-12-30T14:12:00" })
+        {
+            var server = new Server();
+            using (var client = new AnswerClient(Origin, server, () => server.Ticks))
+            {
+                await client.ClaimAsync(Code);
+                var data = (Dictionary<string, object>)Json.DeserializeObject(Json.Serialize(Receipt()));
+                var submission = (Dictionary<string, object>)data["submission"];
+                if (bad == null) submission.Remove("submitted_at");
+                else submission["submitted_at"] = bad;
+                if (status == 200)
+                {
+                    server.Next = () => { throw new TaskCanceledException(); };
+                    await client.SubmitAsync(Answers);
+                    server.Next = () => Task.FromResult(Reply(200, data));
+                    await client.RetryAsync();
+                }
+                else
+                {
+                    server.Next = () => Task.FromResult(Reply(201, data));
+                    await client.SubmitAsync(Answers);
+                }
+                Check(client.State == "retry" && Status(client.Status()).Contains("INVALID_RESPONSE"),
+                    "invalid submitted_at cannot confirm a result");
+                submission["submitted_at"] = "2027-01-01T09:00:00Z";
+                server.Next = () => Task.FromResult(Reply(200, data));
+                await client.RetryAsync();
+                Check(client.State == "submitted" && server.Keys.Distinct().Count() == 1 &&
+                    server.Bodies.Distinct().Count() == 1, "valid UTC receipt confirms same request");
+            }
+        }
+    }
+
     private static async Task Run()
     {
         foreach (string origin in new[] { "http://guide.test", "https://guide.test/a", "https://guide.test/?x=1" })
@@ -181,7 +282,7 @@ internal static class AnswerClientTests
         }
 
         var server = new Server();
-        using (var client = new AnswerClient(Origin, server, () => server.Now))
+        using (var client = new AnswerClient(Origin, server, () => server.Ticks))
         {
             await client.SubmitAsync(Answers);
             await client.ClaimAsync("INVALID-CODE");
@@ -215,7 +316,7 @@ internal static class AnswerClientTests
             wait.SetException(new HttpRequestException(Grant));
             Check(Status(await first).Contains("NETWORK_ERROR") && client.State == "retry", "lost acknowledgement");
             await client.SubmitAsync(Answers.Replace("[2]", "[1]"));
-            server.Now = Start.AddSeconds(60);
+            server.Ticks = 60L * Stopwatch.Frequency;
             server.Next = () => Task.FromResult(Reply(503, new { error = new { code = "DATABASE_UNAVAILABLE" } }));
             Status(await client.RetryAsync());
             server.Next = () => Task.FromResult(Reply(200, Receipt()));
@@ -229,19 +330,10 @@ internal static class AnswerClientTests
                 "immutable retry and read-only success");
         }
 
-        server = new Server();
-        using (var client = new AnswerClient(Origin, server, () => server.Now))
-        {
-            await client.ClaimAsync(Code);
-            server.Now = Start.AddSeconds(30);
-            Check(Status(await client.SubmitAsync(Answers)).Contains("SESSION_EXPIRED") &&
-                server.Bodies.Count == 0, "no new write after expiry");
-        }
-
         foreach (string scenario in new[] { "created", "conflict", "invalidReceipt", "timeout" })
         {
             server = new Server();
-            using (var client = new AnswerClient(Origin, server, () => server.Now))
+            using (var client = new AnswerClient(Origin, server, () => server.Ticks))
             {
                 await client.ClaimAsync(Code);
                 server.Next = () => {
@@ -256,7 +348,7 @@ internal static class AnswerClientTests
                 else
                 {
                     Check(client.State == "retry", "unknown outcome");
-                    server.Now = Start.AddSeconds(120);
+                    server.Ticks = 120L * Stopwatch.Frequency;
                     await client.RetryAsync();
                     Check(client.State == "checkWeb" && server.Bodies.Count == 1, "receipt window timeout");
                 }
@@ -264,7 +356,10 @@ internal static class AnswerClientTests
         }
         await TestPairingRecovery();
         await TestRejectedRetry();
-        Console.WriteLine("PASS | claim, re-pair, v1 DTO, 90/END_02, duplicate clicks, frozen retries, expiry, receipt checks");
+        await TestServerTime();
+        await TestRetryWindow();
+        await TestReceiptTime();
+        Console.WriteLine("PASS | claim, re-pair, v1 DTO, 90/END_02, duplicate clicks, clock skew, monotonic retries, receipt checks");
     }
 
     private static int Main()

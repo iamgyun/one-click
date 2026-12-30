@@ -27,12 +27,19 @@
 
 재연결 검사에서 입력 취소·교환 실패 후의 답안 보존과 다른 회차·사용권 거부를 확인했다. 최초 제출에서 401 `SUBMISSION_AUTH_REQUIRED`를 받으면 같은 회차에 다시 연결할 수 있다. 응답 유실 후의 재시도에서 같은 오류가 발생하면 웹 확인만 가능하다. 345×435와 400×554에서 한영 버튼이 모두 보이는지 확인했다.
 
+### 시각 오차와 결과 확정
+
+- 게스트 시계가 서버보다 60초 또는 25초 빠른 상황을 모의했다. 서버가 허용한 연결과 제출은 그대로 진행되고, 서버에서 만료를 반환하면 확정되지 않았다.
+- 최초 전송 후 5초가 경과하고 모의 게스트 시계가 120초 앞으로 이동해도 같은 요청을 재시도했다. `Stopwatch` 기준 120초 직전까지 재시도가 가능했고, 120초에 도달하면 추가 전송 없이 웹 확인으로 전환했다.
+- 201·200 응답에서 `submitted_at` 누락, 형식 오류, 존재하지 않는 날짜, 시각이나 시간대가 빠진 값을 거부했다. 유효한 UTC 시각을 담은 동일 요청의 응답을 받은 뒤에만 결과가 확정됐다.
+- 한국어·영어로 결과표에서 재연결을 취소해도 답안 10개와 28번 결정을 제출할 수 있었다. 임시 결과와 서버 확정 결과가 구분됐고, 독립 HTML에는 웹 제출 상태가 표시되지 않았다.
+
 ### [#36](https://github.com/taehyeon-git/one-click/pull/36)과 로컬 연동
 
 백엔드 [`3a256b8`](https://github.com/taehyeon-git/one-click/commit/3a256b80162c49a70a3ef1aa10b20bb9cbcb69d8)의 임시 SQLite DB와 FastAPI 테스트 클라이언트를 사용했다. 별도 테스트 빌드에서 WebView2와 C#을 실행하고 연결 코드 입력을 자동화했다. 네이티브 요청은 네트워크 대신 로컬에서 Pages 프록시 함수와 FastAPI로 전달했다.
 
-1. 웹 회차 코드 발급과 첫 교환 후 [#9 예시](https://github.com/taehyeon-git/one-click/issues/9)로 27개 장면을 진행했다. 결과표에서 같은 회차의 코드를 재발급하고 **다시 연결**한 뒤 선택 10개와 28번 결정이 유지됐다.
-2. 최초 저장 응답(201)을 전달하지 않고 같은 요청을 재시도했다. 동일한 제출 결과(200)를 받았고, 본인 조회의 답안·점수 90점·결말 `END_02`·장면 30이 일치했다.
+1. 웹 회차 코드 발급과 첫 교환 후 [#9 예시](https://github.com/taehyeon-git/one-click/issues/9)로 27개 장면을 진행했다. 결과표에서 **다시 연결**을 취소한 뒤 같은 회차의 새 코드로 연결했다. 선택 10개와 28번 결정이 유지됐다.
+2. 최초 저장 응답(201)을 전달하지 않고 같은 요청을 재시도했다. 동일한 제출 결과(200)를 받자 **임시 결과**가 **서버 확정 결과**로 바뀌었다. 본인 조회의 답안·점수 90점·결말 `END_02`·장면 30이 일치했다.
 3. 종료와 모의 복원 이후에도 결과는 `completed`, `submitted`, 90점이었다. 배포 EXE에는 테스트용 통신 코드나 예시 코드를 포함하지 않는다.
 
 ### 기본 진행과 회귀 검사
@@ -53,15 +60,15 @@
 
 [화면 예시](screenshots/)는 배포 HTML에서 캡처했다. [한국어](screenshots/04-compact-ko.png)와 [영어](screenshots/05-compact-en.png) 모두 장면 16을 360×470에서 확인했다. [시나리오](OneClick-story.pdf)는 9쪽, [전체 대본](OneClick-scenario.pdf)은 18쪽이다. 결과표와 수칙이 각각 시나리오 9쪽과 대본 17쪽에 있다.
 
-[회차 연결](screenshots/11-connect.png)·[다시 연결](screenshots/13-reconnect.png)·[제출 완료](screenshots/12-submitted.png)는 모의 WebView로 확인한 화면이다. 실제 [#12 웹](https://github.com/taehyeon-git/one-click/issues/12)과 배포된 HTTPS 경로, 행사 VM의 실제 조작과 스냅샷 복원은 검증하지 않았다. 외부 앱 입력이나 파일 상태는 채점에 포함하지 않는다.
+[회차 연결](screenshots/11-connect.png)·[다시 연결](screenshots/13-reconnect.png)·[제출 미확인](screenshots/14-unconfirmed.png)·[제출 완료](screenshots/12-submitted.png)는 모의 WebView로 확인한 화면이다. 실제 [#12 웹](https://github.com/taehyeon-git/one-click/issues/12)과 배포된 HTTPS 경로, 행사 VM의 실제 조작과 스냅샷 복원은 검증하지 않았다. 외부 앱 입력이나 파일 상태는 채점에 포함하지 않는다.
 
 ## 배포 파일 SHA-256
 
-[배포 폴더](../release/)의 파일 식별값이다. 실행 파일은 Windows PE x64 GUI 형식으로, 크기는 9,981,440바이트다. 빌드 시점에 따라 EXE 해시가 달라질 수 있어 내장 HTML도 따로 대조했다.
+[배포 폴더](../release/)의 파일 식별값이다. 실행 파일은 Windows PE x64 GUI 형식으로, 크기는 9,982,464바이트다. 빌드 시점에 따라 EXE 해시가 달라질 수 있어 내장 HTML도 따로 대조했다.
 
 | 파일 | SHA-256 |
 | --- | --- |
-| `release/gamestart.exe` | `EE9296671794CFDC3A78E1EEBF9CA53F48EAA3ACC17295107DF20403DD8DC471` |
-| `release/gamestart.html` | `41662D47C82ED6A6D82F938B48C0777D00528B06A0280B8263C6135705270C08` |
-| `release/사용안내.txt` | `36BDED35AC9538B0D5BB69A75EFA08C76FE4CE25D4EE55735B3AAFA22D339775` |
+| `release/gamestart.exe` | `E78A9C5F93F0AB953318B258C31C739E95FEB9793DBAADBA6D81C8A76854EE1A` |
+| `release/gamestart.html` | `71C1F217976D26D04AEBAB3E91C402EC2117C9E2249E2CE8E9AB2778FF134874` |
+| `release/사용안내.txt` | `F4A0255CD97CE4AE196A7D67E87D3168FE544EC31FED743DE59F4E591A0E379C` |
 | `release/props/report.txt` | `3625F7479C908C62B65D89D2A3DFF18291E3A4EE8248AE3B23CEF3362542BA84` |
