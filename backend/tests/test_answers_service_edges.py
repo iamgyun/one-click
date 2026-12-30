@@ -1,5 +1,6 @@
 """Secret collision, cleanup, and post-read deadline regressions."""
 
+import asyncio
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,7 @@ from test_answers_api import ANSWERS, CLAIM, PAIRINGS, assert_error
 from test_answers_api import answers_client as answers_client
 
 from app import answers_service
+from app.answers_maintenance import cleanup_if_ready
 from app.models import (
     AnswerClaimWindow,
     AnswerPairing,
@@ -17,6 +19,7 @@ from app.models import (
     Experience,
 )
 from app.security import token_digest
+from app.session_service import write_session
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +29,13 @@ def explicit_maintenance(monkeypatch):
         await stopping.wait()
 
     monkeypatch.setattr("app.application.run_answers_maintenance", idle)
+
+
+@pytest.fixture
+def heartbeat_client(answers_client, monkeypatch):
+    # The common security gate must observe the same deterministic boundary.
+    monkeypatch.setattr("app.security.timestamp", lambda: answers_client.clock[0])
+    return answers_client
 
 
 def reserve_secret(api, *, code=None, token=None):
@@ -145,11 +155,11 @@ def test_cleanup_preserves_recent_rotations_for_the_rolling_issuance_budget(answ
     for _ in range(3):
         api.pair()
     api.clock[0] += 10
-    answers_service.cleanup_answers(api.engine, api.clock[0])
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
     denied = api.client.post(PAIRINGS, headers=api.headers, json=api.pairing_body())
     assert_error(denied, 429, "RATE_LIMITED")
     api.clock[0] += 51
-    answers_service.cleanup_answers(api.engine, api.clock[0])
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
     api.pair()
 
 
@@ -161,12 +171,12 @@ def test_cleanup_retains_the_exact_receipt_grant_then_erases_only_its_digest(ans
     with Session(api.engine) as db, db.begin():
         db.get(Experience, api.session_id).status = "ENDED"
     api.clock[0] += 119
-    answers_service.cleanup_answers(api.engine, api.clock[0])
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
     replay = api.submit(token)
     assert replay.status_code == 200, replay.text
     assert replay.json() == first.json()
     api.clock[0] += 1
-    answers_service.cleanup_answers(api.engine, api.clock[0])
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
     assert_error(api.submit(token), 401, "SUBMISSION_AUTH_REQUIRED")
     with Session(api.engine) as db:
         pairing = db.scalar(select(AnswerPairing))
@@ -186,7 +196,7 @@ def test_cleanup_deletes_expired_answer_data_before_its_foreign_key_pairing(answ
         owner = db.get(BrowserSession, db.get(Experience, api.session_id).browser_session_id)
         assert submission.expires_at == owner.expires_at
         api.clock[0] = submission.expires_at
-    answers_service.cleanup_answers(api.engine, api.clock[0])
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
     with Session(api.engine) as db:
         assert db.scalar(select(AnswerSubmission)) is None
         assert db.scalar(select(AnswerPairing)) is None
@@ -250,3 +260,135 @@ def test_expiry_during_secret_collision_lookup_cannot_issue_or_consume_a_code(
         403 if operation == "claim" else 409,
         "PAIRING_INVALID" if operation == "claim" else "SESSION_EXPIRED",
     )
+
+
+@pytest.mark.parametrize("operation", ["issue", "claim", "submit"])
+def test_answer_writes_use_the_configured_heartbeat_timeout(heartbeat_client, operation):
+    api = heartbeat_client
+    api.settings.heartbeat_timeout_seconds = 120
+    code = api.pair()["pairing_code"] if operation == "claim" else None
+    token = api.token() if operation == "submit" else None
+    with write_session(api.engine) as db:
+        row = db.get(Experience, api.session_id)
+        row.last_heartbeat_at = api.clock[0] - 60
+        row.disconnect_deadline = None
+    if operation == "issue":
+        response = api.client.post(PAIRINGS, headers=api.headers, json=api.pairing_body())
+    elif operation == "claim":
+        response = api.native.post(CLAIM, json={"pairing_code": code})
+    else:
+        response = api.submit(token)
+    assert response.status_code == (200 if operation == "claim" else 201), response.text
+
+
+@pytest.mark.parametrize("operation", ["issue", "claim", "submit"])
+def test_answer_writes_cannot_cross_the_exact_heartbeat_deadline(heartbeat_client, operation):
+    api = heartbeat_client
+    api.settings.heartbeat_timeout_seconds = 45
+    code = api.pair()["pairing_code"] if operation == "claim" else None
+    token = api.token() if operation == "submit" else None
+    with write_session(api.engine) as db:
+        row = db.get(Experience, api.session_id)
+        row.last_heartbeat_at = api.clock[0] - 44
+        row.disconnect_deadline = None
+    api.clock[0] += 1
+    if operation == "issue":
+        response = api.client.post(PAIRINGS, headers=api.headers, json=api.pairing_body())
+    elif operation == "claim":
+        response = api.native.post(CLAIM, json={"pairing_code": code})
+    else:
+        response = api.submit(token)
+    assert_error(
+        response,
+        403 if operation == "claim" else 409,
+        "PAIRING_INVALID" if operation == "claim" else "SESSION_EXPIRED",
+    )
+
+
+def test_answer_cleanup_uses_configured_timeout_and_preserves_receipt_after_heartbeat_expiry(
+    heartbeat_client,
+):
+    api = heartbeat_client
+    api.settings.heartbeat_timeout_seconds = 120
+    token = api.token()
+    with write_session(api.engine) as db:
+        row = db.get(Experience, api.session_id)
+        row.last_heartbeat_at = api.clock[0] - 60
+        row.disconnect_deadline = None
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
+    first = api.submit(token)
+    assert first.status_code == 201, first.text
+    # A completed receipt remains readable after heartbeat authority has ended.
+    api.clock[0] += 60
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
+    replay = api.submit(token)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+
+
+def test_cleanup_revokes_an_unsubmitted_grant_at_nondefault_heartbeat_boundary(heartbeat_client):
+    api = heartbeat_client
+    api.settings.heartbeat_timeout_seconds = 45
+    token = api.token()
+    with write_session(api.engine) as db:
+        row = db.get(Experience, api.session_id)
+        row.last_heartbeat_at = api.clock[0] - 44
+        row.disconnect_deadline = None
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
+    with Session(api.engine) as db:
+        assert db.scalar(select(AnswerPairing)).token_hash == token_digest(token)
+    api.clock[0] += 1
+    answers_service.cleanup_answers(api.engine, api.clock[0], settings=api.settings)
+    assert_error(api.submit(token), 401, "SUBMISSION_AUTH_REQUIRED")
+
+
+@pytest.mark.parametrize("operation", ["issue", "claim", "submit"])
+def test_heartbeat_expiring_during_common_read_blocks_new_answer_authority(
+    heartbeat_client, operation
+):
+    api = heartbeat_client
+    api.settings.heartbeat_timeout_seconds = 45
+    code = api.pair()["pairing_code"] if operation == "claim" else None
+    token = api.token() if operation == "submit" else None
+    start = api.clock[0]
+    with write_session(api.engine) as db:
+        row = db.get(Experience, api.session_id)
+        row.last_heartbeat_at = start - 44
+        row.disconnect_deadline = None
+
+    def advance_clock(_connection, _cursor, statement, _parameters, _context, _many):
+        if statement.lstrip().upper().startswith("SELECT") and "FROM vm_slots" in statement:
+            api.clock[0] = start + 1
+
+    event.listen(api.engine, "after_cursor_execute", advance_clock)
+    try:
+        if operation == "issue":
+            response = api.client.post(PAIRINGS, headers=api.headers, json=api.pairing_body())
+        elif operation == "claim":
+            response = api.native.post(CLAIM, json={"pairing_code": code})
+        else:
+            response = api.submit(token)
+    finally:
+        event.remove(api.engine, "after_cursor_execute", advance_clock)
+    assert_error(
+        response,
+        403 if operation == "claim" else 409,
+        "PAIRING_INVALID" if operation == "claim" else "SESSION_EXPIRED",
+    )
+
+
+@pytest.mark.parametrize("timeout,age", [(120, 60), (45, 45)])
+def test_maintenance_forwards_actual_application_heartbeat_settings(heartbeat_client, timeout, age):
+    api = heartbeat_client
+    api.settings.heartbeat_timeout_seconds = timeout
+    token = api.token()
+    with write_session(api.engine) as db:
+        row = db.get(Experience, api.session_id)
+        row.last_heartbeat_at = api.clock[0] - age
+        row.disconnect_deadline = None
+    asyncio.run(cleanup_if_ready(api.app.state))
+    submitted = api.submit(token)
+    if age == timeout:
+        assert_error(submitted, 401, "SUBMISSION_AUTH_REQUIRED")
+    else:
+        assert submitted.status_code == 201, submitted.text

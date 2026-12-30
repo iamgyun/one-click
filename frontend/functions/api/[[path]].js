@@ -6,6 +6,7 @@ const API_METHODS = new Map([
   ['/api/session/start', ['POST']],
   ['/api/session/current', ['GET']],
   ['/api/session/desktop-access', ['POST']],
+  ['/api/session/heartbeat', ['POST']],
   ['/api/session/end', ['POST']],
   ['/api/session/result', ['GET']],
   ['/api/session/answer-pairings', ['POST']],

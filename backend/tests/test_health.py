@@ -74,6 +74,7 @@ def test_openapi_only_exposes_implemented_routes_and_docs_can_be_disabled(
             "/api/session/start",
             "/api/session/current",
             "/api/session/desktop-access",
+            "/api/session/heartbeat",
             "/api/session/end",
             "/api/session/result",
             "/api/session/answer-pairings",

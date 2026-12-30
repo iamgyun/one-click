@@ -44,6 +44,14 @@ def test_active_lease_duration_is_twenty_minutes_by_default() -> None:
         Settings(_env_file=None, session_duration_seconds=7201)
 
 
+def test_heartbeat_timeout_allows_scheduling_margin_independent_of_short_grace() -> None:
+    for grace in (10, 15, 60):
+        settings = Settings(_env_file=None, reconnect_grace_seconds=grace)
+        assert settings.heartbeat_timeout_seconds == 60
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, heartbeat_timeout_seconds=44)
+
+
 @pytest.mark.parametrize("source", ["environment", "dotenv"])
 def test_invalid_settings_do_not_print_values(
     source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

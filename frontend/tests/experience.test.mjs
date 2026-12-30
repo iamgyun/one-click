@@ -74,6 +74,9 @@ test('recorded and interrupted sessions can restart once ready, failed restorati
     assert.equal(canStart(phase, ready), restart);
     assert.equal(canStart(phase, active.availability), false);
   }
+  assert.equal(experiencePhase({ availability: ready, result: { status: 'interrupted', reason: 'RECONNECT_TIMEOUT' } }),
+    'resultConnectionTimeout');
+  assert.equal(canStart('resultConnectionTimeout', ready), true);
 });
 
 test('Korean and English provide state labels, next steps and touch instructions', () => {
@@ -81,12 +84,15 @@ test('Korean and English provide state labels, next steps and touch instructions
     const copy = translations[lang].experience;
     for (const phase of ['serviceChecking', 'serviceUnavailable', 'waiting', 'available', 'busy', 'starting',
       'preparing', 'connecting', 'reconnecting', 'active', 'ending', 'expired', 'resetting',
-      'vmError', 'resultSaved', 'resultInterrupted', 'resultResetFailed', 'replaced', 'preparationFailed']) {
+      'vmError', 'resultSaved', 'resultInterrupted', 'resultConnectionTimeout',
+      'resultResetFailed', 'replaced', 'preparationFailed']) {
       assert.match(copy[phase], /\S/, `${lang}.${phase}`);
       assert.match(copy.help[phase], /\S/, `${lang}.help.${phase}`);
     }
     assert.match(copy.touch, touch);
     assert.match(copy.practiceOnly, /\S/);
+    assert.match(copy.hiddenSessionNotice, /\S/);
+    assert.notEqual(copy.help.resultConnectionTimeout, copy.help.resultInterrupted);
     assert.match(copy.reconnectHere, /\S/);
   }
 });
@@ -100,7 +106,8 @@ test('the 1024×768 desktop fits a 1280×720 window and adapts to toolbar and re
     getBoundingClientRect: () => ({ top: -100, bottom: 604 }),
     scrollIntoView: t.mock.fn(),
   };
-  const screen = { parentElement: stage, querySelector: () => canvas, style: {} };
+  let currentCanvas = canvas;
+  const screen = { parentElement: stage, querySelector: () => currentCanvas, style: {} };
   let resize, toolbarResize, frame;
   const disconnect = t.mock.fn();
   globalThis.window = Object.assign(new EventTarget(), {
@@ -116,7 +123,7 @@ test('the 1024×768 desktop fits a 1280×720 window and adapts to toolbar and re
   globalThis.MutationObserver = class {
     constructor(callback) { resize = callback; }
     observe(target, options) {
-      assert.equal(target, canvas);
+      assert.equal(target, currentCanvas);
       assert.deepEqual(options.attributeFilter, ['width', 'height']);
     }
     disconnect = disconnect;
@@ -158,6 +165,15 @@ test('the 1024×768 desktop fits a 1280×720 window and adapts to toolbar and re
   assert.equal(disconnect.mock.callCount(), 2);
   assert.equal(stage.style.maxWidth, '');
   assert.deepEqual(screen.style, { aspectRatio: '', minHeight: '' });
+
+  // A disconnected noVNC session replaces the canvas. The reconnecting →
+  // active state transition must start a fresh fit against that new element.
+  currentCanvas = { width: 1280, height: 720 };
+  const stopAfterReconnect = fitDesktop(screen);
+  assert.equal(screen.style.aspectRatio, '1280 / 720');
+  assert.equal(stage.style.maxWidth, '912px');
+  stopAfterReconnect();
+  assert.equal(disconnect.mock.callCount(), 4);
 });
 
 function mockDesktop(t) {

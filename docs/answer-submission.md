@@ -119,6 +119,8 @@ claim 성공 응답은 다음 형태입니다. 아래 값들은 설명용 예시
 
 서버는 답안·점수·결말·제출 시각·멱등성 기록을 한 트랜잭션으로 확정합니다. 같은 토큰·같은 키·같은 정규화 본문은 같은 immutable receipt를 반환합니다. JSON 키 순서와 선택 배열 순서만 다른 것은 같은 본문입니다. 같은 키의 다른 유효 본문은 409 `IDEMPOTENCY_CONFLICT`, 확정 회차의 다른 키는 409 `RESULT_ALREADY_SUBMITTED`입니다.
 
+새 코드 발급·claim·최초 제출은 화면 제어와 같은 공통 사용권 검사를 통과해야 합니다. 연결 중에는 서버에 설정한 `HEARTBEAT_TIMEOUT_SECONDS`, 연결 종료가 기록된 뒤에는 기존 `disconnect_deadline`을 적용하며 참가자 인증과 체험의 절대 만료도 함께 확인합니다. 발급·claim·제출·조회는 heartbeat나 사용권 기한을 갱신하지 않습니다. 정리 작업도 같은 서버 설정으로 미제출 권한을 판단합니다.
+
 응답을 잃었으면 **같은 토큰·키·snapshot**으로만 재전송합니다. 최초 커밋 후 120초 동안은 VM 종료·복원·다음 참가자 배정 뒤에도 그 receipt만 다시 받을 수 있습니다. 새 답안을 저장하거나 다른 회차에 접근하는 권한은 아닙니다. 창을 넘겼거나 토큰을 잃으면 소유 웹의 GET answers로 저장 여부를 확인합니다. 다른 키로 추측 제출하지 않습니다.
 
 답안 제출은 VM 종료·복원을 자동 실행하지 않습니다. 웹이 저장 결과를 확인한 뒤 기존 `POST /api/session/end`를 제공합니다. 참가자가 종료하지 않아도 기존 제한 시간·재접속 유예가 적용됩니다. 최종 제출 없이 끝난 회차에는 임의의 0점·완료 결과를 만들지 않습니다. 복원 실패도 이미 저장한 점수를 삭제하지 않습니다.
@@ -133,7 +135,7 @@ claim 성공 응답은 다음 형태입니다. 아래 값들은 설명용 예시
 
 ## 마이그레이션과 오류
 
-배포 전 `backend/`에서 `uv run --locked alembic upgrade head`로 `0004_answers`를 적용합니다. API가 자동으로 마이그레이션하지 않습니다. 새 체험은 생성 시 계약 버전을 고정합니다. 기존 체험의 `contract_version`은 `null`로 보존하며 409 `CONTRACT_NOT_PINNED`로 코드 발급을 거부합니다. 기존 회차를 임의로 새 콘텐츠 버전에 연결하지 않고 종료·복원 후 새 체험에서 시작합니다. 다른 버전·시나리오는 409 `CONTRACT_VERSION_MISMATCH`입니다.
+배포 전 `backend/`에서 `uv run --locked alembic upgrade head`로 `0005_answers`를 적용합니다. 순서는 `0003_lifecycle → 0004_desktop_heartbeat → 0005_answers`입니다. #33의 heartbeat revision이 이미 적용된 DB도 같은 명령으로 진행하며 기존 heartbeat·사용권 상태를 보존합니다. API가 자동으로 마이그레이션하지 않습니다. 새 체험은 생성 시 계약 버전을 고정합니다. 기존 체험의 `contract_version`은 `null`로 보존하며 409 `CONTRACT_NOT_PINNED`로 코드 발급을 거부합니다. 기존 회차를 임의로 새 콘텐츠 버전에 연결하지 않고 종료·복원 후 새 체험에서 시작합니다. 다른 버전·시나리오는 409 `CONTRACT_VERSION_MISMATCH`입니다.
 
 | 상태 | 주요 코드 | 의미 |
 | --- | --- | --- |

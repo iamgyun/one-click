@@ -135,7 +135,7 @@ test('answers GET preserves owner query and cookies but strips Bearer credential
 test('native Origin exemptions and Bearer forwarding never extend to browser routes', async () => {
   for (const path of [
     '/api/browser-session', '/api/session/start', '/api/session/desktop-access',
-    '/api/session/end', '/api/session/answer-pairings',
+    '/api/session/heartbeat', '/api/session/end', '/api/session/answer-pairings',
   ]) {
     const rejected = await proxyRequest(context(path, {
       method: 'POST', headers: { Authorization: 'Bearer synthetic-grant' }, body: '{}',
@@ -192,6 +192,8 @@ test('new answer routes expose their exact allowed methods', async () => {
     ['/api/session/answer-pairings', 'GET', 'POST'],
     ['/api/session/answer-pairings/claim', 'GET', 'POST'],
     ['/api/session/answers', 'PATCH', 'GET, POST'],
+    ['/api/session/heartbeat', 'GET', 'POST'],
+    ['/api/session/heartbeat', 'PATCH', 'POST'],
   ]) {
     const result = await proxyRequest(context(path, { method }), 'api', () => {
       throw new Error('unsupported method must not reach upstream');
@@ -295,6 +297,7 @@ test('path escapes, unsupported methods, and cross-site origins never reach upst
     [context('/api/admin/reset'), 'api', 404],
     [context('/api/availability', { method: 'OPTIONS' }), 'api', 405],
     [context('/api/session/start', { method: 'GET' }), 'api', 405],
+    [context('/api/session/heartbeat', { method: 'GET' }), 'api', 405],
     [context('/api/session/start', {
       method: 'POST',
       headers: { Origin: 'https://attacker.invalid' },
@@ -307,6 +310,71 @@ test('path escapes, unsupported methods, and cross-site origins never reach upst
     assert.equal(result.status, status);
     assert.equal(typeof (await result.json()).error.code, 'string');
   }
+});
+
+test('desktop heartbeat forwards only the authenticated fixed route', async () => {
+  const body = JSON.stringify({ lease_id: 'lease-1' });
+  const ctx = context('/api/session/heartbeat', {
+    method: 'POST',
+    headers: {
+      Origin: PAGE_ORIGIN,
+      Cookie: 'oneclick_session=abc',
+      'X-CSRF-Token': 'csrf',
+      Authorization: 'Bearer must-not-authorize-heartbeat',
+      'X-Edge-Secret': 'forged-by-browser',
+    },
+    body,
+  });
+  const result = await proxyRequest(ctx, 'api', async (target, init) => {
+    assert.equal(target, `${FUNNEL_ORIGIN}/api/session/heartbeat`);
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers.get('origin'), PAGE_ORIGIN);
+    assert.equal(init.headers.get('cookie'), 'oneclick_session=abc');
+    assert.equal(init.headers.get('x-csrf-token'), 'csrf');
+    assert.equal(init.headers.get('authorization'), null);
+    assert.equal(init.headers.get('x-edge-secret'), SECRET);
+    assert.equal(init.redirect, 'manual');
+    assert.equal(new TextDecoder().decode(init.body), body);
+    return Response.json({ ok: true });
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ok: true });
+});
+
+test('heartbeat cannot use native Origin exemptions even with a submission token', async () => {
+  for (const origin of [undefined, '', 'null', 'https://attacker.invalid', `${PAGE_ORIGIN}, ${PAGE_ORIGIN}`]) {
+    const headers = {
+      Cookie: 'oneclick_session=abc',
+      'X-CSRF-Token': 'csrf',
+      Authorization: 'Bearer must-not-authorize-heartbeat',
+    };
+    if (origin !== undefined) headers.Origin = origin;
+    const rejected = await proxyRequest(context('/api/session/heartbeat', {
+      method: 'POST', headers, body: '{"lease_id":"lease-1"}',
+    }), 'api', () => { throw new Error('invalid heartbeat Origin must not reach upstream'); });
+    assert.equal(rejected.status, 403, String(origin));
+    assert.equal((await rejected.json()).error.code, 'ORIGIN_FORBIDDEN');
+  }
+});
+
+test('heartbeat preserves a backend CSRF rejection without a Bearer fallback', async () => {
+  const error = { error: { code: 'CSRF_INVALID', message: 'Request verification failed.' } };
+  const result = await proxyRequest(context('/api/session/heartbeat', {
+    method: 'POST',
+    headers: {
+      Origin: PAGE_ORIGIN,
+      Cookie: 'oneclick_session=abc',
+      Authorization: 'Bearer must-not-authorize-heartbeat',
+    },
+    body: '{"lease_id":"lease-1"}',
+  }), 'api', async (_target, init) => {
+    assert.equal(init.headers.get('x-csrf-token'), null);
+    assert.equal(init.headers.get('authorization'), null);
+    return Response.json(error, { status: 403 });
+  });
+  assert.equal(result.status, 403);
+  assert.deepEqual(await result.json(), error);
+  assert.equal(result.headers.get('cache-control'), 'no-store');
 });
 
 test('proxy method errors and upstream 405 preserve the API error contract', async () => {

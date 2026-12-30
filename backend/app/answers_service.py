@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
+from app.config import Settings
 from app.errors import ApiError
 from app.game_contract import (
     CONTRACT_VERSION,
@@ -54,20 +55,39 @@ def _version(experience: Experience, requested: str) -> None:
         raise ApiError(409, "CONTRACT_VERSION_MISMATCH", "체험 콘텐츠 버전이 일치하지 않습니다.")
 
 
-def _active(db: Session, experience: Experience, browser: BrowserSession, now: int) -> int:
-    """Use the shared screen lease gate, including any future common heartbeat gate."""
+def _heartbeat_expired(experience: Experience, now: int, settings: Settings) -> bool:
+    return (
+        experience.disconnect_deadline is None
+        and experience.last_heartbeat_at is not None
+        and experience.last_heartbeat_at + settings.heartbeat_timeout_seconds <= now
+    )
+
+
+def _active(
+    db: Session, experience: Experience, browser: BrowserSession, now: int, settings: Settings
+) -> int:
+    """Use the configured common lease gate and recheck time after its reads."""
     now = max(now, timestamp())
     try:
-        current = require_desktop_lease(db, browser, experience.lease_id, now)
+        current = require_desktop_lease(
+            db,
+            browser,
+            experience.lease_id,
+            now,
+            grace_seconds=settings.reconnect_grace_seconds,
+            heartbeat_timeout_seconds=settings.heartbeat_timeout_seconds,
+        )
         if current.id != experience.id:
             raise ApiError(409, "SESSION_NOT_ACTIVE", "현재 체험을 사용할 수 없습니다.")
     except ApiError:
+        now = max(now, timestamp())
         expired = (
             browser.expires_at <= now
             or (experience.expires_at is not None and experience.expires_at <= now)
             or (
                 experience.disconnect_deadline is not None and experience.disconnect_deadline <= now
             )
+            or _heartbeat_expired(experience, now, settings)
         )
         raise ApiError(
             409,
@@ -80,6 +100,7 @@ def _active(db: Session, experience: Experience, browser: BrowserSession, now: i
         or experience.expires_at is None
         or experience.expires_at <= now
         or (experience.disconnect_deadline is not None and experience.disconnect_deadline <= now)
+        or _heartbeat_expired(experience, now, settings)
     ):
         raise ApiError(409, "SESSION_EXPIRED", "체험 사용권이 만료되었습니다.")
     return now
@@ -115,6 +136,7 @@ def _unavailable() -> ApiError:
 
 def issue_pairing(engine: Engine, request, payload: PairingRequest) -> dict:
     require_origin(request)
+    settings = request.app.state.settings
     with write_session(engine) as db:
         now = timestamp()
         browser = require_browser(db, request, now)
@@ -127,7 +149,7 @@ def issue_pairing(engine: Engine, request, payload: PairingRequest) -> dict:
         ):
             raise ApiError(403, "SESSION_FORBIDDEN", "현재 체험에 연결할 수 없습니다.")
         _version(experience, payload.contract_version)
-        now = _active(db, experience, browser, now)
+        now = _active(db, experience, browser, now, settings)
         if _submission(db, experience.id) is not None:
             raise ApiError(409, "RESULT_ALREADY_SUBMITTED", "이미 제출된 체험입니다.")
         recent = db.scalar(
@@ -148,7 +170,7 @@ def issue_pairing(engine: Engine, request, payload: PairingRequest) -> dict:
         if candidate is None:
             raise _unavailable()
         code, code_hash = candidate
-        now = _active(db, experience, browser, now)
+        now = _active(db, experience, browser, now, settings)
         for previous in db.scalars(
             select(AnswerPairing).where(AnswerPairing.experience_id == experience.id)
         ):
@@ -171,7 +193,7 @@ def issue_pairing(engine: Engine, request, payload: PairingRequest) -> dict:
         }
 
 
-def claim_pairing(engine: Engine, payload: ClaimRequest) -> dict:
+def claim_pairing(engine: Engine, payload: ClaimRequest, *, settings: Settings) -> dict:
     # Do not raise claim failures inside the transaction: unsuccessful guesses
     # consume the same database-wide quota as successful claims.
     failure = None
@@ -208,7 +230,7 @@ def claim_pairing(engine: Engine, payload: ClaimRequest) -> dict:
             else:
                 try:
                     _version(experience, CONTRACT_VERSION)
-                    now = _active(db, experience, browser, now)
+                    now = _active(db, experience, browser, now, settings)
                     if pairing.code_expires_at <= now:
                         raise _invalid_pairing()
                 except ApiError:
@@ -221,7 +243,7 @@ def claim_pairing(engine: Engine, payload: ClaimRequest) -> dict:
                         failure = _unavailable()
                     else:
                         try:
-                            now = _active(db, experience, browser, now)
+                            now = _active(db, experience, browser, now, settings)
                             if pairing.code_expires_at <= now:
                                 raise _invalid_pairing()
                         except ApiError:
@@ -245,7 +267,7 @@ def claim_pairing(engine: Engine, payload: ClaimRequest) -> dict:
 
 
 def submit_answers(
-    engine: Engine, token: str, key: str, payload: AnswerRequest
+    engine: Engine, token: str, key: str, payload: AnswerRequest, *, settings: Settings
 ) -> tuple[dict, bool]:
     if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
         raise _submission_auth()
@@ -291,7 +313,7 @@ def submit_answers(
             raise ApiError(
                 409, "CONTRACT_VERSION_MISMATCH", "체험 콘텐츠 버전이 일치하지 않습니다."
             )
-        now = _active(db, experience, browser, now)
+        now = _active(db, experience, browser, now, settings)
         normalized = canonical_payload(payload)
         submission_id = str(uuid4())
         receipt = {
@@ -345,7 +367,7 @@ def get_submission(engine: Engine, request, session_id: str) -> dict:
         return {"submission": copy.deepcopy(submission.receipt)}
 
 
-def cleanup_answers(engine: Engine, now: int | None = None) -> None:
+def cleanup_answers(engine: Engine, now: int | None = None, *, settings: Settings) -> None:
     with write_session(engine) as db:
         now = timestamp() if now is None else now
         for submission in db.scalars(
@@ -368,7 +390,7 @@ def cleanup_answers(engine: Engine, now: int | None = None) -> None:
                 _revoke(pairing, now)
             else:
                 try:
-                    _active(db, experience, browser, now)
+                    _active(db, experience, browser, now, settings)
                 except ApiError:
                     _revoke(pairing, now)
             if pairing.revoked_at is not None or pairing.code_expires_at <= now:

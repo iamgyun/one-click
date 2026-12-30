@@ -15,6 +15,7 @@
 | POST | `/api/session/start` | 쿠키 + Origin + CSRF + Idempotency-Key | 202: 새 사용권, 200: 기존 사용권, 409: 배정 불가 |
 | GET | `/api/session/current` | 쿠키 | 200: 본인 현재 사용권 또는 `session: null` |
 | POST | `/api/session/desktop-access` | 쿠키 + Origin + CSRF + 본문 `lease_id` | 200: 화면 주소, 409: 본인 준비 중, 403: 접근 불가 |
+| POST | `/api/session/heartbeat` | 쿠키 + Origin + CSRF + 본문 `lease_id` | 200 `{"ok":true}`: 연결된 화면의 활동 갱신, 403/409: 사용권·연결 거부 |
 | POST | `/api/session/end` | 쿠키 + Origin + CSRF + Idempotency-Key + 본문 `lease_id` | 202: 종료·복원 예약, 200: 이미 끝난 본인 체험 |
 | POST | `/api/session/answer-pairings` | 소유 웹: 쿠키 + Origin + CSRF | 201: 현재 ACTIVE 회차의 연결 코드 발급/재발급 |
 | POST | `/api/session/answer-pairings/claim` | EXE C#: 일회용 연결 코드 | 200: 회차 전용 제출 토큰 |
@@ -117,7 +118,7 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 
 `GET /api/session/current`는 본인이 소유한 현재 VM 포인터의 체험을 반환하며, 없거나 다른 참가자가 사용 중이면 `session: null`입니다. 인증 쿠키가 없으면 401입니다. 종료된 현재 체험은 복원 완료까지 ENDED/EXPIRED로 조회되고, 성공 후 포인터를 해제하면 null입니다. worker 주기 전에 만료된 ACTIVE가 잠시 보이더라도 화면 인증·시작 재요청은 서버 시각으로 별도 검사해 거부합니다.
 
-새 체험은 생성 시 `incident-response.v1`을 고정합니다. `0004_answers` 이전의 체험에는 버전을 소급 지정하지 않습니다. 기존 버전 없는 회차의 답안 연결은 409 `CONTRACT_NOT_PINNED`이며 종료·복원 후 새 체험에서 시작합니다.
+새 체험은 생성 시 `incident-response.v1`을 고정합니다. `0005_answers` 이전의 체험에는 버전을 소급 지정하지 않습니다. 기존 버전 없는 회차의 답안 연결은 409 `CONTRACT_NOT_PINNED`이며 종료·복원 후 새 체험에서 시작합니다.
 
 ## 화면 접속 정보
 
@@ -143,6 +144,8 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 FastAPI가 현재 쿠키·Origin·사용권 소유·상태·만료를 검증하고 고정 `VNC_HOST:VNC_PORT`에 TCP로 연결합니다. 바이너리 RFB만 중계하며 대상 주소·명령을 브라우저가 지정할 수 없습니다. 같은 사용권의 새 연결은 이전 제어 연결을 종료하고 대체합니다.
 
 같은 사용권의 새 연결이 기존 연결을 대체하면 기존 탭에 WebSocket 종료 코드 `4001`, 사유 `DESKTOP_REPLACED`를 전달합니다. 해당 탭은 자동 재접속을 멈추고 사용자의 명시적인 재연결을 기다립니다. 일반 VNC 연결 종료·종료 요청·만료 정리는 기존 `1000`이며, `1000` 자체를 탭 교체로 판단하지 않습니다. 연결 교체는 체험을 종료하거나 `expires_at`을 연장하지 않습니다. noVNC 1.7.0의 native WebSocket 연동 방법과 프론트 확인 기준은 [탭 교체 처리 안내](desktop-handoff.md)를 따릅니다.
+
+화면에 연결된 탭은 보이는 동안 15초마다 `/api/session/heartbeat`를 보냅니다. 탭을 닫거나 숨기거나 화면 연결이 끊기면 갱신을 멈춥니다. WebSocket 종료가 서버까지 전달되면 종료 시각부터 기본 60초 재접속 유예를 적용합니다. 프록시가 끊어진 WebSocket을 계속 열어 두어도 마지막 heartbeat에서 60초가 지나면 서버가 사용권을 종료하고 화면·TCP 연결을 정리한 뒤 VM을 복원합니다. Heartbeat는 20분의 `expires_at`을 변경하지 않으며, 소유자·CSRF·현재 ACTIVE 연결을 검증합니다.
 
 서버 종료·만료·초기화 시 현재 WebSocket과 VNC TCP 작업을 정리합니다. 화면을 떠나는 것은 VM 전원을 수동으로 끄는 것과 다릅니다. 기본 Pages/Funnel 경로는 이 FastAPI endpoint로 직접 중계해야 하며, 독립 websockify 우회는 현재 연결 레지스트리의 종료 보장을 받지 못합니다.
 

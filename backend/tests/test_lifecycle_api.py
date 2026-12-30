@@ -174,6 +174,68 @@ def test_active_deadline_is_twenty_minutes_and_refresh_does_not_extend(lifecycle
         assert client.get("/api/session/current", headers=headers).json()["session"] == active
 
 
+def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_lease(
+    lifecycle_settings,
+    monkeypatch,
+):
+    app = create_app(lifecycle_settings, agent_client=FakeAgent())
+    with TestClient(app, base_url=ORIGIN) as client:
+        wait_for(lambda: vm_state(client) == "READY")
+        owner = bootstrap(client)
+        active = begin(client, owner)
+        stranger = bootstrap(client)
+        path = "/api/session/heartbeat"
+        body = {"lease_id": active["lease_id"]}
+
+        # A screen must have opened first; browser polling alone is not presence.
+        assert client.post(path, headers=owner, json=body).status_code == 409
+        fixed_now = int(time())
+        with write_session(app.state.engine) as db:
+            experience = db.get(Experience, active["session_id"])
+            experience.disconnect_deadline = None
+            original_expiry = experience.expires_at
+            previous_beat = fixed_now - 30
+            experience.last_heartbeat_at = previous_beat
+
+        assert client.post(path, headers=stranger, json=body).status_code == 403
+        assert (
+            client.post(
+                path, headers={**owner, "Origin": "https://invalid.example"}, json=body
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(path, headers={**owner, "X-CSRF-Token": "0" * 64}, json=body).status_code
+            == 403
+        )
+        assert client.post(path, headers=owner, json={"lease_id": str(uuid4())}).status_code == 403
+        monkeypatch.setattr("app.api.sessions.timestamp", lambda: fixed_now)
+        beat = client.post(path, headers=owner, json=body)
+        assert beat.status_code == 200 and beat.json() == {"ok": True}
+        assert beat.headers["cache-control"] == "no-store"
+        with Session(app.state.engine) as db:
+            experience = db.get(Experience, active["session_id"])
+            refreshed_at = experience.last_heartbeat_at
+            assert refreshed_at > previous_beat
+            assert refreshed_at == fixed_now
+            assert experience.expires_at == original_expiry
+            # The old heartbeat's reclaim time has passed, but the new one
+            # keeps the same 20-minute lease active.
+            assert (
+                app.state.lifecycle_service._expired_reason(
+                    db, experience, previous_beat + lifecycle_settings.heartbeat_timeout_seconds
+                )
+                is None
+            )
+
+        with write_session(app.state.engine) as db:
+            experience = db.get(Experience, active["session_id"])
+            experience.last_heartbeat_at = fixed_now - lifecycle_settings.heartbeat_timeout_seconds
+        assert client.post(path, headers=owner, json=body).status_code == 403
+        with Session(app.state.engine) as db:
+            assert db.get(Experience, active["session_id"]).expires_at == original_expiry
+
+
 def test_end_ownership_csrf_idempotency_and_past_lease_do_not_reset_new_user(lifecycle_settings):
     agent = FakeAgent()
     app = create_app(lifecycle_settings, agent_client=agent)

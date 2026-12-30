@@ -96,7 +96,12 @@ async def claim_pairing(request: Request) -> dict:
     _optional_origin(request)
     _no_query(request)
     payload = await _payload(request, ClaimRequest, 2048)
-    return await asyncio.to_thread(answers_service.claim_pairing, request.app.state.engine, payload)
+    return await asyncio.to_thread(
+        answers_service.claim_pairing,
+        request.app.state.engine,
+        payload,
+        settings=request.app.state.settings,
+    )
 
 
 @router.post(
@@ -123,7 +128,12 @@ async def submit_answers(request: Request, response: Response) -> dict:
         raise ApiError(422, "VALIDATION_ERROR", "요청 키를 확인해 주세요.")
     payload = await _payload(request, AnswerRequest, 8192)
     result, created = await asyncio.to_thread(
-        answers_service.submit_answers, request.app.state.engine, matched[1], keys[0], payload
+        answers_service.submit_answers,
+        request.app.state.engine,
+        matched[1],
+        keys[0],
+        payload,
+        settings=request.app.state.settings,
     )
     response.status_code = 201 if created else 200
     return result

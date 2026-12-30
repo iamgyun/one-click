@@ -81,6 +81,7 @@ class Experience(Base):
     ended_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     disconnect_deadline: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_heartbeat_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     contract_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 

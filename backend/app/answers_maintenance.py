@@ -15,7 +15,7 @@ async def cleanup_if_ready(state) -> None:
         database_is_ready, state.engine, state.settings, state.expected_schema_heads
     )
     if ready:
-        await asyncio.to_thread(cleanup_answers, state.engine)
+        await asyncio.to_thread(cleanup_answers, state.engine, settings=state.settings)
 
 
 async def run_answers_maintenance(state, stopping: asyncio.Event) -> None:
