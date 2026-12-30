@@ -206,3 +206,64 @@ def test_stale_disconnect_cannot_change_replacement_presence(active_lease, monke
             assert db.get(Experience, experience_id).disconnect_deadline is None
 
     asyncio.run(scenario())
+
+
+def test_replacement_persists_detected_grace_before_slow_tcp_close(
+    active_lease, settings, monkeypatch
+):
+    engine, _, experience_id, lease_id, now = active_lease
+    clock = [now]
+    monkeypatch.setattr(bridge, "timestamp", lambda: clock[0])
+    bridge.connection_presence(engine, lease_id, True, 60)
+    with Session(engine) as db, db.begin():
+        row = db.get(Experience, experience_id)
+        row.last_heartbeat_at = now - 59
+        original_expiry = row.expires_at
+
+    async def scenario():
+        registry = bridge.DesktopRegistry()
+        await registry.allow()
+        old = await registry.attach(None, lease_id)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_close(connection, *, replacement=False):
+            assert connection is old and replacement
+            entered.set()
+            await release.wait()
+            connection.tcp_closed = connection.websocket_closed = True
+            connection.done.set()
+            return True
+
+        monkeypatch.setattr(registry, "_stop", slow_close)
+        handoff = asyncio.create_task(registry.attach(None, lease_id, engine, 60, 60))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            with Session(engine) as db:
+                row = db.get(Experience, experience_id)
+                assert row.disconnect_deadline == now + 60
+                assert old.replaced is True
+            # The stale open-socket deadline (last beat + 60) passes while
+            # TCP is still closing. The detected disconnect grace must win.
+            clock[0] = now + 2
+            service = LifecycleService(engine, settings, None, clock=lambda: clock[0])
+            service.step()
+            with Session(engine) as db:
+                assert db.get(Experience, experience_id).status == "ACTIVE"
+            release.set()
+            replacement = await asyncio.wait_for(handoff, timeout=2)
+            assert replacement is not None
+            assert await registry.connect(replacement, engine, 60, 60)
+            with Session(engine) as db:
+                row = db.get(Experience, experience_id)
+                assert row.status == "ACTIVE"
+                assert row.disconnect_deadline is None
+                assert row.expires_at == original_expiry
+        finally:
+            release.set()
+            if not handoff.done():
+                handoff.cancel()
+                with suppress(asyncio.CancelledError):
+                    await handoff
+
+    asyncio.run(scenario())

@@ -76,15 +76,41 @@ class DesktopRegistry:
             except TimeoutError:
                 return False
 
-    async def attach(self, websocket: WebSocket, lease_id: str) -> DesktopConnection | None:
+    async def attach(
+        self,
+        websocket: WebSocket,
+        lease_id: str,
+        engine=None,
+        grace: int = 60,
+        heartbeat_timeout: int = 60,
+    ) -> DesktopConnection | None:
         async with self.lock:
             if self.blocked:
                 return None
-            if self.connection and not await self._stop(
-                self.connection, replacement=self.connection.lease_id == lease_id
-            ):
-                self.blocked = True
-                return None
+            if self.connection:
+                previous = self.connection
+                replacement = previous.lease_id == lease_id
+                if engine is not None:
+                    # Record the *detection* instant before draining the old TCP
+                    # connection. A slow close must not let the lifecycle tick
+                    # mistake the prior heartbeat's age for an abandoned session.
+                    replacing_live_socket = (
+                        replacement
+                        and not previous.stop.is_set()
+                        and not previous.done.is_set()
+                        and not previous.websocket_closed
+                        and previous.disconnected_at is None
+                    )
+                    persisted = await self.disconnect(previous, engine, grace, heartbeat_timeout)
+                    if not persisted:
+                        await self._stop(previous, replacement=replacement)
+                        self.blocked = True
+                        return None
+                    if replacing_live_socket:
+                        previous.replaced = True
+                if not await self._stop(previous, replacement=replacement):
+                    self.blocked = True
+                    return None
             connection = DesktopConnection(websocket, lease_id, asyncio.current_task())
             self.connection = connection
             return connection
@@ -98,7 +124,7 @@ class DesktopRegistry:
         async with self.lock:
             self.blocked = False
 
-    async def _flush_disconnects(self, engine, grace: int) -> bool:
+    async def _flush_disconnects(self, engine, grace: int, heartbeat_timeout: int) -> bool:
         for lease_id, disconnected_at in list(self.pending_disconnects.items()):
             try:
                 await asyncio.to_thread(
@@ -108,6 +134,7 @@ class DesktopRegistry:
                     False,
                     grace,
                     disconnected_at=disconnected_at,
+                    heartbeat_timeout=heartbeat_timeout,
                 )
             except (SQLAlchemyError, ApiError) as exc:
                 # Retain the original instant, including after the transport is drained.
@@ -117,14 +144,16 @@ class DesktopRegistry:
                 del self.pending_disconnects[lease_id]
         return True
 
-    async def flush_disconnects(self, engine, grace: int) -> bool:
+    async def flush_disconnects(self, engine, grace: int, heartbeat_timeout: int = 60) -> bool:
         async with self.presence_lock:
-            return await self._flush_disconnects(engine, grace)
+            return await self._flush_disconnects(engine, grace, heartbeat_timeout)
 
-    async def connect(self, connection: DesktopConnection, engine, grace: int) -> bool:
+    async def connect(
+        self, connection: DesktopConnection, engine, grace: int, heartbeat_timeout: int = 60
+    ) -> bool:
         async with self.presence_lock:
             # A reconnect must observe any prior disconnect before clearing its deadline.
-            if not await self._flush_disconnects(engine, grace):
+            if not await self._flush_disconnects(engine, grace, heartbeat_timeout):
                 raise ApiError(503, "DATABASE_UNAVAILABLE", "잠시 후 다시 시도해 주세요.")
             if (
                 self.connection is not connection
@@ -132,21 +161,36 @@ class DesktopRegistry:
                 or connection.disconnected_at is not None
             ):
                 return False
-            await asyncio.to_thread(connection_presence, engine, connection.lease_id, True, grace)
+            await asyncio.to_thread(
+                connection_presence,
+                engine,
+                connection.lease_id,
+                True,
+                grace,
+                heartbeat_timeout=heartbeat_timeout,
+            )
             return True
 
-    async def disconnect(self, connection: DesktopConnection, engine, grace: int) -> None:
+    async def disconnect(
+        self, connection: DesktopConnection, engine, grace: int, heartbeat_timeout: int = 60
+    ) -> bool:
         connection.mark_disconnected()
         # attach waits for done, so an old handler cannot queue a write after replacement.
         if self.connection is not connection:
-            return
+            return True
         previous = self.pending_disconnects.get(connection.lease_id, connection.disconnected_at)
         self.pending_disconnects[connection.lease_id] = min(previous, connection.disconnected_at)
-        await self.flush_disconnects(engine, grace)
+        return await self.flush_disconnects(engine, grace, heartbeat_timeout)
 
 
 def connection_presence(
-    engine, lease_id: str, connected: bool, grace: int, *, disconnected_at: int | None = None
+    engine,
+    lease_id: str,
+    connected: bool,
+    grace: int,
+    *,
+    disconnected_at: int | None = None,
+    heartbeat_timeout: int = 60,
 ) -> None:
     with write_session(engine) as db:
         slot = db.get(VmSlot, 1)
@@ -174,7 +218,7 @@ def connection_presence(
                 or (
                     experience.disconnect_deadline is None
                     and experience.last_heartbeat_at is not None
-                    and experience.last_heartbeat_at + grace <= now
+                    and experience.last_heartbeat_at + heartbeat_timeout <= now
                 )
             ):
                 raise ApiError(403, "DESKTOP_FORBIDDEN", "화면 연결 사용권이 만료되었습니다.")
@@ -184,7 +228,7 @@ def connection_presence(
             # A failed reconnect must not move an already-expired grace deadline.
             stopped_at = timestamp() if disconnected_at is None else disconnected_at
             heartbeat_deadline = (
-                experience.last_heartbeat_at + grace
+                experience.last_heartbeat_at + heartbeat_timeout
                 if experience.last_heartbeat_at is not None
                 else None
             )
@@ -208,6 +252,7 @@ def check_socket(websocket: WebSocket, lease_id: str) -> None:
             lease_id,
             now,
             grace_seconds=websocket.app.state.settings.reconnect_grace_seconds,
+            heartbeat_timeout_seconds=websocket.app.state.settings.heartbeat_timeout_seconds,
         )
 
 
@@ -224,7 +269,10 @@ async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -
         await asyncio.to_thread(check_socket, websocket, connection.lease_id)
         if not await finish_critical(
             websocket.app.state.desktop_registry.connect(
-                connection, websocket.app.state.engine, settings.reconnect_grace_seconds
+                connection,
+                websocket.app.state.engine,
+                settings.reconnect_grace_seconds,
+                settings.heartbeat_timeout_seconds,
             ),
             on_cancel=connection.mark_disconnected,
             propagate_cancel=True,
@@ -386,7 +434,13 @@ async def desktop_socket(websocket: WebSocket):
             raise ApiError(403, "DESKTOP_FORBIDDEN", "Invalid desktop request.")
         lease_id = str(UUID(pairs[0][1]))
         await asyncio.to_thread(check_socket, websocket, lease_id)
-        connection = await state.desktop_registry.attach(websocket, lease_id)
+        connection = await state.desktop_registry.attach(
+            websocket,
+            lease_id,
+            state.engine,
+            state.settings.reconnect_grace_seconds,
+            state.settings.heartbeat_timeout_seconds,
+        )
         if connection is None:
             raise ApiError(403, "DESKTOP_FORBIDDEN", "Desktop is resetting.")
         await relay(websocket, connection, state.settings)
@@ -403,6 +457,7 @@ async def desktop_socket(websocket: WebSocket):
                         connection,
                         state.engine,
                         state.settings.reconnect_grace_seconds,
+                        state.settings.heartbeat_timeout_seconds,
                     )
                 )
             finally:

@@ -192,6 +192,8 @@ def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_le
             experience = db.get(Experience, active["session_id"])
             experience.disconnect_deadline = None
             original_expiry = experience.expires_at
+            previous_beat = int(time()) - 30
+            experience.last_heartbeat_at = previous_beat
 
         assert client.post(path, headers=stranger, json=body).status_code == 403
         assert (
@@ -210,12 +212,24 @@ def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_le
         assert beat.headers["cache-control"] == "no-store"
         with Session(app.state.engine) as db:
             experience = db.get(Experience, active["session_id"])
-            assert experience.last_heartbeat_at is not None
+            refreshed_at = experience.last_heartbeat_at
+            assert refreshed_at > previous_beat
+            assert refreshed_at >= int(time()) - 1
             assert experience.expires_at == original_expiry
+            # The old heartbeat's reclaim time has passed, but the new one
+            # keeps the same 20-minute lease active.
+            assert (
+                app.state.lifecycle_service._expired_reason(
+                    db, experience, previous_beat + lifecycle_settings.heartbeat_timeout_seconds
+                )
+                is None
+            )
 
         with write_session(app.state.engine) as db:
             experience = db.get(Experience, active["session_id"])
-            experience.last_heartbeat_at = int(time()) - lifecycle_settings.reconnect_grace_seconds
+            experience.last_heartbeat_at = (
+                int(time()) - lifecycle_settings.heartbeat_timeout_seconds
+            )
         assert client.post(path, headers=owner, json=body).status_code == 403
         with Session(app.state.engine) as db:
             assert db.get(Experience, active["session_id"]).expires_at == original_expiry

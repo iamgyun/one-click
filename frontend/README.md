@@ -75,7 +75,7 @@ PUBLIC_ORIGIN=http://127.0.0.1:5174 COOKIE_SECURE=false .venv/bin/uvicorn app.ma
 `frontend/` 폴더에서 실행합니다.
 
 ```bash
-node --test tests/experience.test.mjs tests/useSession.test.mjs tests/pages-proxy.test.mjs
+node --test
 npm run build
 npm run preview
 ```
@@ -84,7 +84,7 @@ npm run preview
 
 ## CI
 
-`frontend/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → 세션 테스트 → `npm run build` 순서로 실행합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
+`frontend/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → `node --test` → `npm run build` 순서로 실행합니다. Node.js가 `tests/*.test.mjs`를 자동으로 찾아 heartbeat 테스트도 포함합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
 
 ## 폴더 구조
 

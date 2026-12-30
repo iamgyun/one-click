@@ -44,5 +44,6 @@ def desktop_auth(request: Request) -> Response:
             lease_id,
             now,
             grace_seconds=request.app.state.settings.reconnect_grace_seconds,
+            heartbeat_timeout_seconds=request.app.state.settings.heartbeat_timeout_seconds,
         )
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

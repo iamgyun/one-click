@@ -73,6 +73,7 @@ def require_desktop_lease(
     now: int,
     *,
     grace_seconds: int,
+    heartbeat_timeout_seconds: int = 60,
     public_request: bool = False,
 ) -> Experience:
     slot = db.get(VmSlot, 1)
@@ -107,7 +108,7 @@ def require_desktop_lease(
         or (
             experience.disconnect_deadline is None
             and experience.last_heartbeat_at is not None
-            and experience.last_heartbeat_at + grace_seconds <= now
+            and experience.last_heartbeat_at + heartbeat_timeout_seconds <= now
         )
     ):
         raise ApiError(403, "DESKTOP_FORBIDDEN", "현재 체험의 화면에 접근할 수 없습니다.")

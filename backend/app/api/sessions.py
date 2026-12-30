@@ -204,6 +204,7 @@ def desktop_access(payload: DesktopRequest, request: Request) -> dict:
             str(payload.lease_id),
             now,
             grace_seconds=request.app.state.settings.reconnect_grace_seconds,
+            heartbeat_timeout_seconds=request.app.state.settings.heartbeat_timeout_seconds,
             public_request=True,
         )
         settings = request.app.state.settings
@@ -239,6 +240,7 @@ def desktop_heartbeat(payload: DesktopRequest, request: Request) -> dict:
             str(payload.lease_id),
             now,
             grace_seconds=request.app.state.settings.reconnect_grace_seconds,
+            heartbeat_timeout_seconds=request.app.state.settings.heartbeat_timeout_seconds,
             public_request=True,
         )
         if experience.disconnect_deadline is not None:

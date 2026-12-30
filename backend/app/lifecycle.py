@@ -324,7 +324,7 @@ class LifecycleService:
             if (
                 experience.disconnect_deadline is None
                 and experience.last_heartbeat_at is not None
-                and experience.last_heartbeat_at + self.settings.reconnect_grace_seconds <= now
+                and experience.last_heartbeat_at + self.settings.heartbeat_timeout_seconds <= now
             ):
                 # A proxy can leave the upstream WebSocket open after its browser disappears.
                 return "RECONNECT_TIMEOUT"

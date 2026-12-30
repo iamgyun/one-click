@@ -38,6 +38,6 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
       - name: Test VM session and Pages proxy behavior
-        run: node --test tests/experience.test.mjs tests/useSession.test.mjs tests/pages-proxy.test.mjs
+        run: node --test
       - name: Build
         run: npm run build

@@ -32,6 +32,7 @@ export function experiencePhase({
   if (state === 'ACTIVE' || state === 'PREPARING') return 'busy';
   if (result?.status === 'reset_failed') return 'resultResetFailed';
   if (result?.status === 'interrupted' && result.reason === 'PREPARATION_TIMEOUT') return 'preparationFailed';
+  if (result?.status === 'interrupted' && result.reason === 'RECONNECT_TIMEOUT') return 'resultConnectionTimeout';
   if (result?.status === 'interrupted') return 'resultInterrupted';
   if (!availability?.available || state !== 'READY') return 'serviceUnavailable';
   if (!result) return resultFailed ? 'resultUnavailable' : 'available';
@@ -41,5 +42,6 @@ export function experiencePhase({
 
 export function canStart(phase, availability) {
   return availability?.available === true && vmState(availability) === 'READY'
-    && ['available', 'resultSaved', 'resultInterrupted', 'resultUnavailable', 'preparationFailed'].includes(phase);
+    && ['available', 'resultSaved', 'resultInterrupted', 'resultConnectionTimeout',
+      'resultUnavailable', 'preparationFailed'].includes(phase);
 }

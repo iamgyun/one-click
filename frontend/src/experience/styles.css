@@ -144,6 +144,7 @@
   background: #111114;
 }
 .experience__status { color: #ececf1; font-size: 15px; font-weight: 600; line-height: 1.5; }
+.experience__visibility-note { margin-top: 9px; color: var(--color-secondary); font-size: 13px; line-height: 1.5; }
 .experience__error,
 .experience__touch {
   margin-top: 9px;

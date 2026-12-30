@@ -74,6 +74,9 @@ test('recorded and interrupted sessions can restart once ready, failed restorati
     assert.equal(canStart(phase, ready), restart);
     assert.equal(canStart(phase, active.availability), false);
   }
+  assert.equal(experiencePhase({ availability: ready, result: { status: 'interrupted', reason: 'RECONNECT_TIMEOUT' } }),
+    'resultConnectionTimeout');
+  assert.equal(canStart('resultConnectionTimeout', ready), true);
 });
 
 test('Korean and English provide state labels, next steps and touch instructions', () => {
@@ -81,12 +84,15 @@ test('Korean and English provide state labels, next steps and touch instructions
     const copy = translations[lang].experience;
     for (const phase of ['serviceChecking', 'serviceUnavailable', 'waiting', 'available', 'busy', 'starting',
       'preparing', 'connecting', 'reconnecting', 'active', 'ending', 'expired', 'resetting',
-      'vmError', 'resultSaved', 'resultInterrupted', 'resultResetFailed', 'replaced', 'preparationFailed']) {
+      'vmError', 'resultSaved', 'resultInterrupted', 'resultConnectionTimeout',
+      'resultResetFailed', 'replaced', 'preparationFailed']) {
       assert.match(copy[phase], /\S/, `${lang}.${phase}`);
       assert.match(copy.help[phase], /\S/, `${lang}.help.${phase}`);
     }
     assert.match(copy.touch, touch);
     assert.match(copy.practiceOnly, /\S/);
+    assert.match(copy.hiddenSessionNotice, /\S/);
+    assert.notEqual(copy.help.resultConnectionTimeout, copy.help.resultInterrupted);
     assert.match(copy.reconnectHere, /\S/);
   }
 });

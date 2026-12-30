@@ -99,6 +99,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
           {screenPhase === 'active' && <strong>{copy.active} · </strong>}
           {needsConsent ? consentCopy.beforeConnection : copy.help[screenPhase]}
         </p>
+        {active && <p className="experience__visibility-note">{copy.hiddenSessionNotice}</p>}
         {failure && (
           <p className="experience__error" role="alert">
             <Icon name="error" size={17} />{copy[failure]}

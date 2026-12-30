@@ -52,7 +52,10 @@ def lifecycle(settings):
     command.upgrade(migration_config(settings), "head")
     engine = build_engine(settings)
     options = SimpleNamespace(
-        reset_timeout_seconds=600, reconnect_grace_seconds=60, session_duration_seconds=1200
+        reset_timeout_seconds=600,
+        reconnect_grace_seconds=60,
+        heartbeat_timeout_seconds=60,
+        session_duration_seconds=1200,
     )
     clock = [NOW]
     agent = FakeAgent()
@@ -158,7 +161,7 @@ def test_half_open_desktop_expires_after_last_heartbeat_without_resetting_early(
         experience.last_heartbeat_at = NOW + 10
         original_expiry = experience.expires_at
 
-    clock[0] = NOW + 10 + options.reconnect_grace_seconds - 1
+    clock[0] = NOW + 10 + options.heartbeat_timeout_seconds - 1
     service.step()
     assert service.snapshot_state() == "ACTIVE"
     clock[0] += 1
