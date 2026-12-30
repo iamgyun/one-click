@@ -129,7 +129,9 @@ function Layers({ restoring }) {
 function Record({ phase }) {
   let symbol = <path d="M0-10V2M0 10v.01" strokeWidth="4.2" />;
   if (phase === 'resultSaved') symbol = <path d="m-9 0 6 6L9-6" />;
-  if (phase === 'resultInterrupted') symbol = <path d="M-4-7V7M4-7V7" strokeWidth="4.5" />;
+  if (phase === 'resultInterrupted' || phase === 'resultConnectionTimeout') {
+    symbol = <path d="M-4-7V7M4-7V7" strokeWidth="4.5" />;
+  }
 
   return (
     <>
@@ -169,6 +171,7 @@ function Illustration({ phase }) {
       return <Layers restoring />;
     case 'resultSaved':
     case 'resultInterrupted':
+    case 'resultConnectionTimeout':
     case 'resultResetFailed':
     case 'resultUnavailable':
       return <Record phase={phase} />;

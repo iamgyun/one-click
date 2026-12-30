@@ -52,7 +52,10 @@ def lifecycle(settings):
     command.upgrade(migration_config(settings), "head")
     engine = build_engine(settings)
     options = SimpleNamespace(
-        reset_timeout_seconds=600, reconnect_grace_seconds=60, session_duration_seconds=1200
+        reset_timeout_seconds=600,
+        reconnect_grace_seconds=60,
+        heartbeat_timeout_seconds=60,
+        session_duration_seconds=1200,
     )
     clock = [NOW]
     agent = FakeAgent()
@@ -146,6 +149,47 @@ def test_deadlines_terminalize_without_unsafe_reallocation(lifecycle, reason):
         assert slot.state == "RESETTING"
         assert slot.current_experience_id == experience_id
     assert agent.reset_ids == []
+
+
+def test_half_open_desktop_expires_after_last_heartbeat_without_resetting_early(lifecycle):
+    engine, options, clock, agent, service = lifecycle
+    _, experience_id, _ = prepare(engine)
+    service.step()
+    with write_session(engine) as db:
+        experience = db.get(Experience, experience_id)
+        experience.disconnect_deadline = None  # WebSocket remains half open in a proxy.
+        experience.last_heartbeat_at = NOW + 10
+        original_expiry = experience.expires_at
+
+    clock[0] = NOW + 10 + options.heartbeat_timeout_seconds - 1
+    service.step()
+    assert service.snapshot_state() == "ACTIVE"
+    clock[0] += 1
+    service.step(screens_drained=False)
+    with Session(engine) as db:
+        experience = db.get(Experience, experience_id)
+        assert experience.status == "EXPIRED"
+        assert experience.end_reason == "RECONNECT_TIMEOUT"
+        assert experience.expires_at == original_expiry
+        assert db.get(VmSlot, 1).state == "RESETTING"
+    assert agent.reset_ids == []
+
+
+def test_recorded_websocket_disconnect_keeps_its_full_grace_after_last_heartbeat(lifecycle):
+    engine, options, clock, _, service = lifecycle
+    _, experience_id, _ = prepare(engine)
+    service.step()
+    with write_session(engine) as db:
+        experience = db.get(Experience, experience_id)
+        experience.last_heartbeat_at = NOW
+        experience.disconnect_deadline = NOW + 40 + options.reconnect_grace_seconds
+
+    clock[0] = NOW + options.reconnect_grace_seconds
+    service.step()
+    assert service.snapshot_state() == "ACTIVE"
+    clock[0] = NOW + 40 + options.reconnect_grace_seconds
+    service.step(screens_drained=False)
+    assert service.snapshot_state() == "RESETTING"
 
 
 def test_health_wait_cannot_activate_expired_preparation(lifecycle):

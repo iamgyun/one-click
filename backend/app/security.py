@@ -67,7 +67,14 @@ def require_csrf(request: Request, browser: BrowserSession) -> None:
 
 
 def require_desktop_lease(
-    db: Session, browser: BrowserSession, lease_id: str, now: int, *, public_request: bool = False
+    db: Session,
+    browser: BrowserSession,
+    lease_id: str,
+    now: int,
+    *,
+    grace_seconds: int,
+    heartbeat_timeout_seconds: int = 60,
+    public_request: bool = False,
 ) -> Experience:
     slot = db.get(VmSlot, 1)
     experience = (
@@ -98,6 +105,11 @@ def require_desktop_lease(
         or experience.expires_at is None
         or experience.expires_at <= now
         or (experience.disconnect_deadline is not None and experience.disconnect_deadline <= now)
+        or (
+            experience.disconnect_deadline is None
+            and experience.last_heartbeat_at is not None
+            and experience.last_heartbeat_at + heartbeat_timeout_seconds <= now
+        )
     ):
         raise ApiError(403, "DESKTOP_FORBIDDEN", "현재 체험의 화면에 접근할 수 없습니다.")
     return experience

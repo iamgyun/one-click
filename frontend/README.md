@@ -26,6 +26,8 @@ ONECLICK의 보안 체험을 소개하는 웹 화면입니다. React와 Vite를 
 
 같은 사용권으로 다른 탭에서 연결하면 [화면 중계 서버](../docs/desktop-handoff.md)가 이전 탭에 `4001 / DESKTOP_REPLACED`를 보냅니다. [noVNC 연결 코드](src/experience/desktopClient.js)가 이 신호를 받으면 이전 탭은 자동 재접속을 멈춥니다. 동의와 남은 시간은 유지되며 **이 탭에서 다시 연결**을 누르면 화면 제어권이 돌아옵니다. 교체 신호 없이 화면 연결이 끊어지면 기존처럼 0.75초, 1.5초, 3초 간격으로 재시도합니다.
 
+화면이 연결되고 탭이 보이는 동안에만 15초 간격의 heartbeat를 보냅니다. 탭을 닫거나 숨기면 heartbeat가 멈춰 서버의 60초 회수 경로가 동작합니다. 새로고침은 체험을 즉시 종료하지 않으며 유예 시간 안에 같은 사용권으로 다시 연결할 수 있습니다.
+
 새 DB에서는 VM이 `RESETTING`으로 시작합니다. [백엔드의 수명 관리 설정](../backend/README.md)에 따라 준비 확인과 복원이 진행됩니다. 준비 시간 초과 시 복원 후 서버가 다시 배정을 허용하면 **다시 시작하기**를 표시합니다. 복원 실패 시 새 체험을 막고 운영자에게 알리도록 안내합니다.
 
 ### 응답이 늦거나 누락될 때
@@ -73,7 +75,7 @@ PUBLIC_ORIGIN=http://127.0.0.1:5174 COOKIE_SECURE=false .venv/bin/uvicorn app.ma
 `frontend/` 폴더에서 실행합니다.
 
 ```bash
-node --test tests/experience.test.mjs tests/useSession.test.mjs tests/pages-proxy.test.mjs
+node --test
 npm run build
 npm run preview
 ```
@@ -82,7 +84,7 @@ npm run preview
 
 ## CI
 
-`frontend/`, `infra/pages/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → 세션 테스트 → `npm run build` 순서로 실행합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
+`frontend/`, `infra/pages/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → `node --test` → `npm run build` 순서로 실행합니다. Node.js가 `tests/*.test.mjs`를 자동으로 찾아 heartbeat 테스트도 포함합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
 
 Ubuntu에서는 잠금 파일로 설치한 Wrangler로 Pages Functions도 컴파일합니다. 두 운영체제의 검증이 모두 통과하면 원본 저장소의 `main`에서 기존 Cloudflare Pages 프로젝트로 배포할 수 있습니다. 자동 배포는 기본적으로 꺼져 있습니다. [초기 설정과 수동 배포, 롤백](../docs/pages-vm-proxy.md#원본-저장소에서-기존-pages로-배포)을 참고하세요.
 

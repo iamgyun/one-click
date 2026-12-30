@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     lifecycle_enabled: bool = False
     lifecycle_poll_seconds: float = Field(default=1.0, ge=0.05, le=30, allow_inf_nan=False)
     reconnect_grace_seconds: int = Field(default=60, ge=1, le=600)
+    # The visible desktop sends a heartbeat every 15 seconds. Allow two missed
+    # beats plus scheduling/network jitter before treating an open socket as stale.
+    heartbeat_timeout_seconds: int = Field(default=60, ge=45, le=600)
     reset_timeout_seconds: int = Field(default=600, ge=1, le=1800)
     host_agent_base_url: str = "http://127.0.0.1:9000"
     host_agent_token: SecretStr = SecretStr("")

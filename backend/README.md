@@ -67,6 +67,7 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 - 자체 초기화 작업의 `SUCCEEDED`와 `ready:true`를 확인해야 `READY`로 전환합니다. health의 준비 응답만으로 복원 완료를 가정하지 않습니다.
 - 배정 후 `PREPARING`에서 에이전트 준비를 확인하고 `ACTIVE`로 전환할 때 서버가 1,200초(20분)의 만료 시각을 한 번 설정합니다. 새로고침·재접속은 이를 연장하지 않습니다.
 - 처음 화면에 연결하지 않거나 연결이 끊기면 기본 60초 유예를 적용합니다. 같은 사용권으로 복귀하면 이어가며, 유예가 지나면 종료·복원합니다.
+- 연결된 화면은 보이는 동안 15초마다 인증된 heartbeat를 보냅니다. 프록시가 끊어진 WebSocket을 반쯤 열린 상태로 남겨도 마지막 heartbeat 후 `HEARTBEAT_TIMEOUT_SECONDS`에 회수합니다. 실제 WebSocket 종료가 기록되면 그 시각부터 `RECONNECT_GRACE_SECONDS` 유예를 유지하며, heartbeat가 체험의 20분 만료 시각을 연장하지 않습니다.
 - 연결 해제 기록이 DB 잠금으로 실패하면 최초 끊김 시각을 보존해 worker가 재시도합니다. 재접속은 이 기록을 먼저 반영하며, DB 복구 시점부터 유예를 다시 계산하지 않습니다.
 - 한 사용권의 새 제어 연결은 기존 연결을 종료하고 대체합니다. 직접 종료·만료 시 `RESETTING` 전환 → WebSocket/VNC 작업 종료 확인 → 에이전트 복원 → 준비 확인 순서로 처리합니다.
 - 초기화 ID와 기한을 DB에 저장합니다. 응답 유실 시 같은 ID를 재요청·조회하며, 서버 재시작도 진행 중 ID를 보존합니다. 실패·기한 초과는 `ERROR`로 남고 새 참가자를 받지 않습니다.
@@ -102,6 +103,7 @@ uv run --locked python -m app.lifecycle_cli retry-reset
 | `LIFECYCLE_ENABLED` | `false` | 실제 에이전트 호출·화면 중계의 명시적 활성화 |
 | `LIFECYCLE_POLL_SECONDS` | `1` | 서버 상태 확인 주기 |
 | `RECONNECT_GRACE_SECONDS` | `60` | 화면 미연결·연결 끊김 유예 |
+| `HEARTBEAT_TIMEOUT_SECONDS` | `60` | 열린 화면의 마지막 heartbeat 이후 회수 기한. 15초 전송 간격의 지연을 감안해 최소 45초 |
 | `RESET_TIMEOUT_SECONDS` | `600` | 연결 정리·초기화 전체 기한 |
 | `HOST_AGENT_BASE_URL` | `http://127.0.0.1:9000` | 고정 사설/루프백·Tailnet IPv4 HTTP(S) origin |
 | `HOST_AGENT_TOKEN` | 빈 값 | 활성화 시 필수. 에이전트와 같은 최소 32자 표시 가능 ASCII 토큰 |
@@ -115,7 +117,7 @@ uv run --locked python -m app.lifecycle_cli retry-reset
 
 ## DB와 마이그레이션
 
-`alembic upgrade head`로 `0003_lifecycle`까지 적용합니다. 참가자·체험·사용권에 더해 종료 이유·시각·재접속 기한, 초기화 작업과 참가자별 최신 종료 결과 포인터, 종료 요청 키를 저장합니다. 참가자 입력 원문은 저장하지 않습니다. API 시작 시 자동 마이그레이션이나 `create_all()`은 실행하지 않으며 수명 관리 활성화 시 준비되지 않은 DB는 시작을 거부합니다.
+`alembic upgrade head`로 `0004_desktop_heartbeat`까지 적용합니다. 참가자·체험·사용권에 더해 종료 이유·시각·재접속 기한·마지막 화면 heartbeat, 초기화 작업과 참가자별 최신 종료 결과 포인터, 종료 요청 키를 저장합니다. 참가자 입력 원문은 저장하지 않습니다. API 시작 시 자동 마이그레이션이나 `create_all()`은 실행하지 않으며 수명 관리 활성화 시 준비되지 않은 DB는 시작을 거부합니다.
 
 - `vm_slots`는 `id = 1` 제약과 기본키로 **최대 한 행**만 허용합니다.
 - 최초 행은 `vm_id = demo-01`, `state = RESETTING`입니다. 실제 VM 준비를 확인하기 전에는 배정 가능한 `READY`로 간주하지 않습니다.
