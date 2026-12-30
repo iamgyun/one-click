@@ -78,7 +78,7 @@ const submission=(()=>{
      case 'UNCONFIGURED':return t('운영자에게 연결 주소 설정을 요청해 주세요.','Ask the operator to configure the service address.');
      case 'PAIRING_INVALID':return t('코드를 확인하거나 웹에서 새 코드를 발급받으세요.','Check the code or request a new one on the web.');
      case 'PAIRING_SESSION_MISMATCH':return t('다른 회차의 코드입니다. 기존 회차의 새 코드를 입력하세요.','Different session. Use a new code for your original session.');
-     case 'SUBMISSION_AUTH_REQUIRED':return t('답안은 유지됩니다. 같은 회차의 새 코드로 다시 연결하세요.','Your answers are kept. Reconnect with a new code for this session.');
+     case 'SUBMISSION_AUTH_REQUIRED':return t('답안은 유지됩니다. 웹에서 회차 상태를 확인하고, 아직 진행 중이면 새 코드로 다시 연결하세요.','Your answers are saved locally. Check your session on the web. If it’s still active, reconnect with a new code.');
      case 'RATE_LIMITED':return t('시도가 너무 많습니다. 잠시 후 다시 시도하세요.','Too many attempts. Please try again later.');
      case 'CONTRACT_NOT_PINNED':
      case 'CONTRACT_VERSION_MISMATCH':return t('버전이 맞지 않습니다. 운영자에게 문의하세요.','Version mismatch. Please contact the operator.');

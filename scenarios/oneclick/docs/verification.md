@@ -25,7 +25,7 @@
 | [test_submission.py](../src/test_submission.py) | 모의 WebView에서 언어별 연결·오류, 되돌린 뒤의 최신 선택, 22의 실제 복수 선택, 28의 두 결정, 중복 클릭, 재시도, 서버 점수와 결말 우선 표시, 제출 후 변경 차단, 일반 브라우저에서 전송 없음 |
 | [test_answer_client.ps1](../src/test_answer_client.ps1) | 메모리 내 HTTP 응답으로 코드 교환과 버전 확인, 답안 형식·회차·사용권 검증, 201·200, 409·503, 만료·응답 유실, 동일 본문과 키 재사용, 다른 회차의 결과 거부를 확인했다. |
 
-재연결 검사에서 입력 취소·교환 실패 후의 답안 보존과 다른 회차·사용권 거부를 확인했다. 최초 제출에서 401 `SUBMISSION_AUTH_REQUIRED`를 받으면 같은 회차에 다시 연결할 수 있다. 응답 유실 후의 재시도에서 같은 오류가 발생하면 웹 확인만 가능하다. 345×435와 400×554에서 한영 버튼이 모두 보이는지 확인했다.
+재연결 검사에서 입력 취소·교환 실패 후의 답안 보존과 다른 회차·사용권 거부를 확인했다. 최초 제출에서 401 `SUBMISSION_AUTH_REQUIRED`를 받으면 웹에서 회차 상태를 먼저 확인하고 진행 중일 때만 새 코드로 연결하라는 안내가 한국어와 영어로 표시된다. 응답 유실 후의 재시도에서 같은 오류가 발생하면 웹 확인만 안내한다. 345×435와 400×554에서 한영 버튼이 모두 보이는지 확인했다.
 
 ### 시각 오차와 결과 확정
 
@@ -68,7 +68,7 @@
 
 | 파일 | SHA-256 |
 | --- | --- |
-| `release/gamestart.exe` | `E78A9C5F93F0AB953318B258C31C739E95FEB9793DBAADBA6D81C8A76854EE1A` |
-| `release/gamestart.html` | `71C1F217976D26D04AEBAB3E91C402EC2117C9E2249E2CE8E9AB2778FF134874` |
-| `release/사용안내.txt` | `F4A0255CD97CE4AE196A7D67E87D3168FE544EC31FED743DE59F4E591A0E379C` |
+| `release/gamestart.exe` | `57C24CC9BF67A82604378EBB38161DA13F479704459D6B500A93C3BA6C0CA001` |
+| `release/gamestart.html` | `DD4567408D731E70440E77CF6B42E73E93DBB9F7F0CC4E17A5B1452E2341DF57` |
+| `release/사용안내.txt` | `50930A4A0EB402E0D5ACEA5E80EB4D51E89617106001E6806807240EA0F4A9C2` |
 | `release/props/report.txt` | `3625F7479C908C62B65D89D2A3DFF18291E3A4EE8248AE3B23CEF3362542BA84` |

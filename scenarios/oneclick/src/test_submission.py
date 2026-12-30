@@ -178,8 +178,11 @@ def exercise(page, lang):
     submit = {'type': 'submit', 'answers': {**ANSWERS, '22': [1, 3]}, 'final_choice': {'28': [1]}}
     page.locator('#submitAnswers').click()
     expected.append(submit)
-    # A first 401 permits connecting a fresh code and explicitly resending the same choices.
-    receive(page, 'offline', error='SUBMISSION_AUTH_REQUIRED')
+    # A first 401 can also mean the session ended. Check it before suggesting a new code.
+    notice = receive(page, 'offline', error='SUBMISSION_AUTH_REQUIRED')
+    guidance = ('웹에서 회차 상태를 확인하고, 아직 진행 중이면 새 코드로 다시 연결하세요.' if lang == 'ko'
+                else 'Check your session on the web. If it’s still active, reconnect with a new code.')
+    assert guidance in notice, notice
     assert not page.locator('#submitAnswers:enabled, #reconnectSession:enabled').count()
     pair()
     page.locator('#submitAnswers').click()
@@ -192,7 +195,7 @@ def exercise(page, lang):
     expected.append({'type': 'retry'})
     dispatch(page, 'offline', error='SUBMISSION_AUTH_REQUIRED')
     locked(page)
-    receive(page, 'checkWeb', error='SUBMISSION_AUTH_REQUIRED')
+    assert guidance not in receive(page, 'checkWeb', error='SUBMISSION_AUTH_REQUIRED')
     locked(page)
     assert not page.locator('#retryAnswers:enabled').count()
     assert page.evaluate('sent') == expected
