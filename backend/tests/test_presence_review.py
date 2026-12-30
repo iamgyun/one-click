@@ -17,7 +17,8 @@ import app.desktop_bridge as bridge
 from app.errors import ApiError
 from app.lifecycle import LifecycleService
 from app.lifecycle_worker import run_lifecycle
-from app.models import Experience
+from app.models import BrowserSession, Experience
+from app.security import require_desktop_lease
 
 
 class Socket:
@@ -265,5 +266,103 @@ def test_replacement_persists_detected_grace_before_slow_tcp_close(
                 handoff.cancel()
                 with suppress(asyncio.CancelledError):
                     await handoff
+
+    asyncio.run(scenario())
+
+
+def test_normal_eof_persists_detected_grace_before_slow_tcp_close(
+    active_lease, settings, monkeypatch
+):
+    engine, browser_id, experience_id, lease_id, now = active_lease
+    clock = [now]
+    monkeypatch.setattr(bridge, "timestamp", lambda: clock[0])
+    monkeypatch.setattr(bridge, "check_socket", lambda *_args: None)
+
+    async def scenario():
+        eof = asyncio.Event()
+        accepted = asyncio.Event()
+        closing = asyncio.Event()
+        release = asyncio.Event()
+
+        class Reader:
+            async def read(self, _size):
+                await eof.wait()
+                return b""
+
+        class TestSocket(Socket):
+            async def accept(self, **kwargs):
+                await super().accept(**kwargs)
+                accepted.set()
+
+            async def receive(self):
+                await asyncio.Event().wait()
+
+        async def opening(*_args):
+            return Reader(), FakeWriter()
+
+        async def slow_close(_websocket, connection, _writer, tasks):
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            closing.set()
+            await release.wait()
+            connection.tcp_closed = connection.websocket_closed = True
+
+        monkeypatch.setattr(bridge.asyncio, "open_connection", opening)
+        monkeypatch.setattr(bridge, "close_transport", slow_close)
+        registry = bridge.DesktopRegistry()
+        await registry.allow()
+        configured = settings.model_copy(
+            update={
+                "lifecycle_enabled": True,
+                "reconnect_grace_seconds": 60,
+                "heartbeat_timeout_seconds": 60,
+            }
+        )
+        state = SimpleNamespace(
+            engine=engine,
+            settings=configured,
+            desktop_registry=registry,
+            lifecycle_wakeup=asyncio.Event(),
+        )
+        request = asyncio.create_task(bridge.desktop_socket(TestSocket(state, lease_id)))
+        try:
+            await asyncio.wait_for(accepted.wait(), timeout=2)
+            with Session(engine) as db, db.begin():
+                row = db.get(Experience, experience_id)
+                row.last_heartbeat_at = now - 59
+                original_expiry = row.expires_at
+            eof.set()
+            await asyncio.wait_for(closing.wait(), timeout=2)
+            with Session(engine) as db:
+                assert db.get(Experience, experience_id).disconnect_deadline == now + 60
+            clock[0] = now + 2
+            LifecycleService(engine, configured, None, clock=lambda: clock[0]).step()
+            with Session(engine) as db:
+                row = db.get(Experience, experience_id)
+                assert row.status == "ACTIVE"
+                assert row.expires_at == original_expiry
+                require_desktop_lease(
+                    db,
+                    db.get(BrowserSession, browser_id),
+                    lease_id,
+                    now + 59,
+                    grace_seconds=60,
+                    heartbeat_timeout_seconds=60,
+                )
+                with pytest.raises(ApiError):
+                    require_desktop_lease(
+                        db,
+                        db.get(BrowserSession, browser_id),
+                        lease_id,
+                        now + 60,
+                        grace_seconds=60,
+                        heartbeat_timeout_seconds=60,
+                    )
+        finally:
+            release.set()
+            eof.set()
+            if not request.done():
+                await asyncio.wait_for(request, timeout=2)
 
     asyncio.run(scenario())

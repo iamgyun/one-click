@@ -331,7 +331,20 @@ async def relay(websocket: WebSocket, connection: DesktopConnection, settings) -
         logger.info("Desktop stream closed (%s)", type(exc).__name__)
     finally:
         connection.mark_disconnected()
-        await finish_critical(close_transport(websocket, connection, writer, tasks))
+        try:
+            # A normal EOF needs the same persisted grace as a tab replacement.
+            # Record the first observed disconnect before bounded TCP cleanup,
+            # which can outlive the previous heartbeat's deadline.
+            await finish_critical(
+                websocket.app.state.desktop_registry.disconnect(
+                    connection,
+                    websocket.app.state.engine,
+                    settings.reconnect_grace_seconds,
+                    settings.heartbeat_timeout_seconds,
+                )
+            )
+        finally:
+            await finish_critical(close_transport(websocket, connection, writer, tasks))
 
 
 async def finish_critical(awaitable, *, on_cancel=None, propagate_cancel=False):

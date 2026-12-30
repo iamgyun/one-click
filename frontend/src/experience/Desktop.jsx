@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { attachDesktop } from './desktopClient.js';
 import { createDesktopHeartbeat } from './desktopHeartbeat.js';
+import { createDesktopRetry } from './desktopRetry.js';
 import { createDesktopVisibility } from './desktopVisibility.js';
 import { desktopUrl, request } from './sessionApi.js';
 
@@ -12,40 +13,29 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
   useEffect(() => {
     let cancelled = false;
     let stopClient;
-    let reconnectTimer;
-    let attempts = 0;
     let connecting = false;
     const heartbeat = createDesktopHeartbeat({ leaseId, csrfToken });
     onConnection('connecting');
 
-    function clearReconnect() {
-      if (reconnectTimer === undefined) return false;
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = undefined;
-      return true;
-    }
+    const retry = createDesktopRetry({
+      delays: RETRY_DELAYS,
+      setTimer: (callback, delay) => window.setTimeout(callback, delay),
+      clearTimer: timer => window.clearTimeout(timer),
+      ready: () => visibility.visible() && !connecting,
+      onRetry: connect,
+      onWaiting: () => onConnection('reconnecting'),
+      onExhausted: () => onConnection('disconnected'),
+      onDeferred: () => visibility.defer(),
+    });
 
     const visibility = createDesktopVisibility({
-      connect, clearRetry: clearReconnect, isBusy: () => connecting,
+      connect: () => retry.hasPending() ? retry.resume() : connect(),
+      clearRetry: retry.pause,
+      isBusy: () => connecting,
     });
 
     function scheduleReconnect() {
-      if (cancelled || reconnectTimer !== undefined) return;
-      if (!visibility.visible()) {
-        visibility.defer();
-        return;
-      }
-      visibility.clearDeferred();
-      if (attempts >= RETRY_DELAYS.length) {
-        onConnection('disconnected');
-        return;
-      }
-      onConnection('reconnecting');
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = undefined;
-        attempts++;
-        visibility.run();
-      }, RETRY_DELAYS[attempts]);
+      if (!cancelled) retry.schedule();
     }
 
     async function connect() {
@@ -82,13 +72,13 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
           if (status !== 'connected') heartbeat.disconnected();
           if (status === 'replaced') {
             cancelled = true;
-            clearReconnect();
+            retry.close();
             onReplaced(leaseId);
           } else if (status === 'disconnected') {
             scheduleReconnect();
           } else {
             if (status === 'connected') {
-              attempts = 0;
+              retry.reset();
               heartbeat.connected();
             }
             onConnection(status);
@@ -96,10 +86,6 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
         });
       } catch (error) {
         if (cancelled) return;
-        if (!visibility.visible()) {
-          visibility.defer();
-          return;
-        }
         if ([401, 403].includes(error.status)) {
           visibility.clearDeferred();
           onConnection('authFailed');
@@ -115,7 +101,7 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
     queueMicrotask(() => visibility.run());
     return () => {
       cancelled = true;
-      clearReconnect();
+      retry.close();
       visibility.close();
       heartbeat.close();
       stopClient?.();

@@ -176,6 +176,7 @@ def test_active_deadline_is_twenty_minutes_and_refresh_does_not_extend(lifecycle
 
 def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_lease(
     lifecycle_settings,
+    monkeypatch,
 ):
     app = create_app(lifecycle_settings, agent_client=FakeAgent())
     with TestClient(app, base_url=ORIGIN) as client:
@@ -188,11 +189,12 @@ def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_le
 
         # A screen must have opened first; browser polling alone is not presence.
         assert client.post(path, headers=owner, json=body).status_code == 409
+        fixed_now = int(time())
         with write_session(app.state.engine) as db:
             experience = db.get(Experience, active["session_id"])
             experience.disconnect_deadline = None
             original_expiry = experience.expires_at
-            previous_beat = int(time()) - 30
+            previous_beat = fixed_now - 30
             experience.last_heartbeat_at = previous_beat
 
         assert client.post(path, headers=stranger, json=body).status_code == 403
@@ -207,6 +209,7 @@ def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_le
             == 403
         )
         assert client.post(path, headers=owner, json={"lease_id": str(uuid4())}).status_code == 403
+        monkeypatch.setattr("app.api.sessions.timestamp", lambda: fixed_now)
         beat = client.post(path, headers=owner, json=body)
         assert beat.status_code == 200 and beat.json() == {"ok": True}
         assert beat.headers["cache-control"] == "no-store"
@@ -214,7 +217,7 @@ def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_le
             experience = db.get(Experience, active["session_id"])
             refreshed_at = experience.last_heartbeat_at
             assert refreshed_at > previous_beat
-            assert refreshed_at >= int(time()) - 1
+            assert refreshed_at == fixed_now
             assert experience.expires_at == original_expiry
             # The old heartbeat's reclaim time has passed, but the new one
             # keeps the same 20-minute lease active.
@@ -227,9 +230,7 @@ def test_desktop_heartbeat_requires_current_connected_owner_and_never_extends_le
 
         with write_session(app.state.engine) as db:
             experience = db.get(Experience, active["session_id"])
-            experience.last_heartbeat_at = (
-                int(time()) - lifecycle_settings.heartbeat_timeout_seconds
-            )
+            experience.last_heartbeat_at = fixed_now - lifecycle_settings.heartbeat_timeout_seconds
         assert client.post(path, headers=owner, json=body).status_code == 403
         with Session(app.state.engine) as db:
             assert db.get(Experience, active["session_id"]).expires_at == original_expiry
