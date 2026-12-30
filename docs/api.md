@@ -1,8 +1,8 @@
 # API 계약과 구현 상태
 
-현재 구현은 #1의 실행 기반 위에 #5의 익명 인증, 단일 VM 사용권 배정, 화면 접속 검증을 추가합니다. #5의 선행 작업은 [PR #18](https://github.com/taehyeon-git/one-click/pull/18)에서 구현한 #1입니다.
+현재 구현은 익명 인증·단일 사용권에 #7의 서버 수명 관리와 실제 WebSocket/TCP 화면 중계를 연결합니다. #27의 Pages 경로와 #28의 호스트 에이전트 API를 사용합니다.
 
-**아직 연결하지 않은 기능:** 실제 VM 준비 확인과 `ACTIVE` 전환, 종료·자동 초기화·기존 WebSocket 종료(#6·#7), 화면 중계 배포(#4·#15), 결과 저장(#13). 새 DB의 VM은 `RESETTING`이므로 시작 요청은 409입니다. 신뢰할 수 있는 호스트·수명 관리 코드가 준비를 확인한 뒤에만 `READY`로 전환해야 합니다. 공개 상태 변경 API나 자동으로 준비 완료를 가정하는 코드는 없습니다.
+`LIFECYCLE_ENABLED=false`가 기본값이므로 별도 설정 없이 실제 VM을 호출하지 않습니다. 활성화한 서버는 시작 시 기존 사용권을 중단하고 자체 초기화 작업을 생성·복구합니다. WebSocket/TCP 정리와 지정 작업의 성공을 확인한 경우에만 `READY`로 전환합니다. 실제 VM의 복원·게스트 준비 서비스·참가자 데이터 제거와 공개 배포는 현장 검증이 필요합니다. 게임 선택·점수 저장은 #13의 후속 범위입니다.
 
 ## 구현된 경로
 
@@ -15,11 +15,29 @@
 | POST | `/api/session/start` | 쿠키 + Origin + CSRF + Idempotency-Key | 202: 새 사용권, 200: 기존 사용권, 409: 배정 불가 |
 | GET | `/api/session/current` | 쿠키 | 200: 본인 현재 사용권 또는 `session: null` |
 | POST | `/api/session/desktop-access` | 쿠키 + Origin + CSRF + 본문 `lease_id` | 200: 화면 주소, 409: 본인 준비 중, 403: 접근 불가 |
+| POST | `/api/session/end` | 쿠키 + Origin + CSRF + Idempotency-Key + 본문 `lease_id` | 202: 종료·복원 예약, 200: 이미 끝난 본인 체험 |
+| GET | `/api/session/result` | 쿠키 | 200: 본인 최신 수명 관리 결과/null, 409: 진행·복원 중 |
 | GET | `/internal/desktop-auth` | 신뢰 프록시 전용 헤더와 원본 쿠키·Origin | 204: 연결 허용, 401/403: 거부 |
+| WebSocket | `/ws/desktop?lease_id=<UUID>` | 쿠키 + Origin + 현재 ACTIVE 사용권 | 바이너리 RFB 중계. 인증 실패·비활성·만료 시 거부 |
 
 `/docs`와 `/openapi.json`에는 공개 API만 표시합니다. 내부 화면 인증은 OpenAPI에서 제외합니다. `/api/ready`는 DB 연결, 마이그레이션 버전과 VM 기본 행을 검사하며, VM이 체험 가능한지는 `/api/availability`로 확인합니다.
 
 Swagger에서는 먼저 `/api/browser-session`을 실행한 뒤 반환된 CSRF 토큰을 `X-CSRF-Token` 입력에 넣습니다. 시작 요청에는 `Idempotency-Key`도 지정합니다. Origin과 HttpOnly 쿠키는 브라우저가 자동으로 전송하며 수동 입력하지 않습니다. OpenAPI는 쿠키 인증 방식과 필수 헤더, 오류 응답을 포함합니다.
+
+## 서버 수명 관리
+
+활성화에는 마이그레이션과 단일 로컬 worker가 필요합니다. 같은 SQLite를 쓰는 다른 수명 관리 프로세스는 시작 잠금으로 거부합니다. 네트워크 호출 동안 DB 쓰기 트랜잭션을 유지하지 않습니다.
+
+1. 서버 시작 시 기존 PREPARING/ACTIVE 체험은 중단 기록으로 남기고 `RESETTING`으로 전환합니다. 진행 중 초기화 ID가 있으면 보존합니다.
+2. 기존 화면·TCP 작업을 종료하고 새 연결을 막은 뒤 고정 `operation_id`로 초기화를 요청합니다. 응답 유실은 같은 ID로 재시도합니다.
+3. 지정 작업의 `status: SUCCEEDED`와 `ready:true`를 확인해야 `READY`가 됩니다. 실패·기한 초과는 `ERROR`이며 재배정하지 않습니다.
+4. 배정한 PREPARING 체험은 에이전트 준비 확인 후 ACTIVE가 됩니다. 그 시각부터 기본 1,200초(20분)의 `expires_at`을 한 번 설정합니다.
+5. 처음 화면에 접속하지 않거나 연결이 끊기면 기본 60초 유예를 적용합니다. 같은 사용권 재접속은 이어가되 전체 제한 시간을 연장하지 않습니다.
+   유예 기한을 지난 접속은 worker의 다음 만료 처리 전이라도 인증·연결 등록 단계에서 거부합니다.
+   DB 잠금으로 연결 해제 기록이 실패하면 최초 끊김 시각을 보존해 재시도합니다. 재접속도 이 기록을 먼저 반영하므로 DB 장애·연결 등록 취소가 유예를 연장하지 않습니다.
+6. 직접 종료·전체 만료·참가자 쿠키 만료·재접속 유예 만료·준비 시간 초과는 ENDED/EXPIRED로 기록하고 다시 화면 정리·복원을 수행합니다.
+
+초기화 제한은 `RESET_TIMEOUT_SECONDS`(기본 600초), 확인 주기는 `LIFECYCLE_POLL_SECONDS`(기본 1초)입니다. `ERROR`는 재시작만으로 해제하지 않습니다. 운영자가 원인을 해결한 뒤 로컬 `python -m app.lifecycle_cli retry-reset`으로 새 초기화를 예약합니다. 성공 전까지 READY가 되지 않습니다.
 
 ## 공통 규칙
 
@@ -89,9 +107,9 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 }
 ```
 
-준비 기한은 배정 시 `PREPARATION_TIMEOUT_SECONDS`(기본 60초)로 기록합니다. `PREPARING`에서는 화면 접근을 허용하지 않습니다. `ACTIVE` 전환과 체험 만료 시각 설정은 #6·#7의 신뢰 수명 관리 코드에서 수행해야 합니다.
+준비 기한은 배정 시 `PREPARATION_TIMEOUT_SECONDS`(기본 60초)로 기록합니다. `PREPARING`에서는 화면 접근을 허용하지 않습니다. 수명 관리가 실제 에이전트 준비를 확인한 뒤 ACTIVE·만료 시각을 설정합니다.
 
-`GET /api/session/current`는 본인이 소유한 현재 VM 포인터의 체험을 반환하며, 없거나 다른 참가자가 사용 중이면 `session: null`입니다. 인증 쿠키가 없으면 null 대신 401입니다. 아직 수명 관리 작업이 연결되지 않았으므로 만료된 체험도 저장된 `ACTIVE` 또는 `PREPARING` 상태로 조회될 수 있습니다. **상태 조회는 화면 접근 허가가 아닙니다.** 화면 인증과 시작 재요청은 서버 시각으로 만료를 별도 검사하고 거부합니다.
+`GET /api/session/current`는 본인이 소유한 현재 VM 포인터의 체험을 반환하며, 없거나 다른 참가자가 사용 중이면 `session: null`입니다. 인증 쿠키가 없으면 401입니다. 종료된 현재 체험은 복원 완료까지 ENDED/EXPIRED로 조회되고, 성공 후 포인터를 해제하면 null입니다. worker 주기 전에 만료된 ACTIVE가 잠시 보이더라도 화면 인증·시작 재요청은 서버 시각으로 별도 검사해 거부합니다.
 
 ## 화면 접속 정보
 
@@ -110,11 +128,47 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 }
 ```
 
-주소는 `PUBLIC_ORIGIN`에서 만들며 쿠키·암호·내부 토큰을 URL에 넣지 않습니다. `VNC_PASSWORD`가 비어 있으면 `vnc_credentials` 필드를 생략합니다. 설정돼 있으면 현재 ACTIVE 소유자에게만 반환합니다. 이 API는 실제 WebSocket/VNC 연결을 생성하거나 중계 서비스를 배포하지 않습니다.
+주소는 `PUBLIC_ORIGIN`에서 만들며 쿠키·암호·내부 토큰을 URL에 넣지 않습니다. `VNC_PASSWORD`가 비어 있으면 `vnc_credentials`를 생략하고, 설정돼 있으면 현재 ACTIVE 소유자에게만 반환합니다. 실제 연결은 다음 WebSocket 경로에서 생성합니다.
+
+## 실제 화면 연결: `/ws/desktop`
+
+FastAPI가 현재 쿠키·Origin·사용권 소유·상태·만료를 검증하고 고정 `VNC_HOST:VNC_PORT`에 TCP로 연결합니다. 바이너리 RFB만 중계하며 대상 주소·명령을 브라우저가 지정할 수 없습니다. 같은 사용권의 새 연결은 이전 제어 연결을 종료하고 대체합니다.
+
+같은 사용권의 새 연결이 기존 연결을 대체하면 기존 탭에 WebSocket 종료 코드 `4001`, 사유 `DESKTOP_REPLACED`를 전달합니다. 해당 탭은 자동 재접속을 멈추고 사용자의 명시적인 재연결을 기다립니다. 일반 VNC 연결 종료·종료 요청·만료 정리는 기존 `1000`이며, `1000` 자체를 탭 교체로 판단하지 않습니다. 연결 교체는 체험을 종료하거나 `expires_at`을 연장하지 않습니다. noVNC 1.7.0의 native WebSocket 연동 방법과 프론트 확인 기준은 [탭 교체 처리 안내](desktop-handoff.md)를 따릅니다.
+
+서버 종료·만료·초기화 시 현재 WebSocket과 VNC TCP 작업을 정리합니다. 화면을 떠나는 것은 VM 전원을 수동으로 끄는 것과 다릅니다. 기본 Pages/Funnel 경로는 이 FastAPI endpoint로 직접 중계해야 하며, 독립 websockify 우회는 현재 연결 레지스트리의 종료 보장을 받지 못합니다.
+
+Pages의 `ORIGIN_SHARED_SECRET`을 백엔드에도 설정하면 HTTP/WS의 `X-Edge-Secret`을 검사합니다. Pages가 외부 헤더를 서버 Secret으로 덮어쓰도록 유지합니다. 백엔드에는 Secret·VNC·에이전트의 사설 접근 제한을 적용합니다.
+
+## 종료 요청과 수명 관리 결과
+
+`POST /api/session/end`는 현재 체험의 `lease_id`를 받으며 시작과 같은 형식의 `Idempotency-Key`를 요구합니다.
+
+```json
+{"lease_id":"a5b69c21-7ed1-4e5e-bc2f-49092f00efce"}
+```
+
+소유권과 상태를 확인한 뒤 종료 기록·초기화 작업·요청 키를 한 트랜잭션에 저장합니다. 새 종료는 202, 이미 끝난 본인 사용권의 재요청은 200입니다. 같은 키에 다른 사용권은 409 `IDEMPOTENCY_CONFLICT`입니다. 지연된 과거 체험의 요청은 다음 체험을 종료하거나 새 초기화를 만들지 않습니다.
+
+`GET /api/session/result`는 참가자별 최신 종료 체험과 최신 초기화 작업의 포인터를 사용합니다. 같은 초에 여러 회차나 재시도가 발생해도 UUID 정렬로 결과를 추정하지 않습니다. 진행 중·초기화 중에는 409 `RESULT_PENDING`, 종료 기록이 없으면 `{"result":null}`입니다.
+
+```json
+{
+  "result": {
+    "status": "interrupted",
+    "session_id": "9b33e0ea-9a27-4e46-b287-02706c31f705",
+    "lease_id": "a5b69c21-7ed1-4e5e-bc2f-49092f00efce",
+    "reason": "USER_ENDED",
+    "scoring_pending": true
+  }
+}
+```
+
+초기화 실패 결과는 `reset_failed`입니다. 이 API는 **수명 관리 요약**이며 퀴즈 선택·점수·설문을 저장하거나 채점했다고 표시하지 않습니다. 종료 시각·이유는 DB에 보존하며 입력 원문은 저장하지 않습니다. 실제 게임 결과는 #13에서 확장합니다.
 
 ## 내부 화면 인증: Nginx → 백엔드
 
-`GET /internal/desktop-auth`는 신뢰 프록시의 인증 하위 요청 전용입니다.
+`GET /internal/desktop-auth`는 선택적인 Nginx 인증 하위 요청 계약입니다. 기본 Pages 경로의 FastAPI WebSocket은 내부 하위 요청 없이 같은 검증을 직접 수행합니다.
 
 | 헤더 | 전달할 값 |
 | --- | --- |
@@ -133,7 +187,7 @@ DB 조회가 잠금 때문에 지연되어도 요청 시작 시각만으로 허�
 
 배포 시 Nginx 인증 location을 `internal`로 두고, 외부 `/internal/*` 경로는 노출하지 않습니다. Nginx는 외부에서 받은 `X-Internal-Auth`와 `X-Original-URI`를 신뢰하지 말고 위 서버 값과 실제 요청 URI로 덮어써야 합니다. 백엔드 직접 포트도 신뢰 프록시의 사설 접근만 허용합니다. 실제 Nginx 배포 구성은 #15에서 연결합니다.
 
-이 검사는 새 연결 시점의 허가입니다. 이미 연결된 WebSocket의 종료·중복 탭 정리·VM 초기화 완료 후 재배정은 #7에서 구현해야 합니다.
+이 내부 인증 API만으로 이미 연결된 외부 중계기를 종료할 수는 없습니다. 기본 FastAPI WebSocket 경로는 서버 레지스트리가 중복 연결·종료·만료를 직접 정리합니다. 다른 중계기를 배포한다면 같은 종료·완료 확인을 통합해야 합니다.
 
 ## 공통 오류
 
@@ -147,22 +201,33 @@ UI는 `message` 문구 대신 HTTP 상태와 `error.code`로 분기합니다.
 | --- | --- | --- |
 | 401 | `AUTH_REQUIRED` | 참가자 쿠키가 없거나 무효·만료 |
 | 403 | `ORIGIN_FORBIDDEN`, `CSRF_INVALID` | 요청 출처 또는 CSRF 검증 실패 |
-| 403 | `DESKTOP_FORBIDDEN` | 화면 접근 조건 또는 신뢰 프록시 검증 실패 |
+| 403 | `DESKTOP_FORBIDDEN`, `SESSION_FORBIDDEN` | 화면 접근 또는 종료 사용권 소유 검증 실패 |
 | 404 / 405 | `NOT_FOUND` / `METHOD_NOT_ALLOWED` | 경로/메서드 없음. 405는 Allow 헤더 유지 |
 | 409 | `VM_BUSY`, `VM_NOT_READY`, `DESKTOP_NOT_READY` | 점유 중 또는 VM/화면 준비 미완료 |
-| 409 | `IDEMPOTENCY_CONFLICT`, `STALE_REQUEST`, `SESSION_EXPIRED` | 시작 요청 재사용 불가 |
+| 409 | `IDEMPOTENCY_CONFLICT`, `STALE_REQUEST`, `SESSION_EXPIRED`, `SESSION_NOT_ACTIVE` | 시작·종료 요청 재사용 불가 |
+| 409 | `RESULT_PENDING` | 체험 또는 초기화 진행 중 |
 | 422 | `VALIDATION_ERROR`, `INVALID_SCENARIO`, `IDEMPOTENCY_KEY_REQUIRED` | 본문·시나리오·시작 키 형식 오류 |
 | 500 | `INTERNAL_ERROR` | 상세를 숨긴 서버 오류 |
 | 503 | `DATABASE_NOT_READY`, `DATABASE_UNAVAILABLE` | DB 준비 실패 또는 잠금 등 일시 사용 불가 |
 
-## 후속 API — 미구현
+## 호스트 에이전트 내부 API — #6 구현
 
-| 메서드 | 경로 | 예정 역할 |
+호스트 에이전트는 Windows VMware 호스트의 별도 사설/루프백 HTTP 프로세스입니다. **모든 요청**에 `Authorization: Bearer <HOST_AGENT_TOKEN>`이 필요하며, 토큰은 충분히 무작위인 32자 이상의 공백 없는 표시 가능 ASCII입니다. 네트워크·방화벽에서도 지정 백엔드만 에이전트 포트에 접근하도록 제한합니다. 브라우저에 직접 공개하지 않습니다. 모든 응답은 `Cache-Control: no-store`이며 오류는 `{"error":{"code":"...","message":"..."}}` 형식입니다.
+
+| 메서드 | 경로 | 응답 |
 | --- | --- | --- |
-| POST | `/api/session/end` | 현재 사용권 종료 요청, 기존 연결 정리 및 복원 시작 |
-| GET | `/api/session/result` | 본인 결과 조회 |
-| GET | 에이전트 `/internal/health` | 지정 VM의 관측 상태 |
-| POST | 에이전트 `/internal/vm/reset` | 고정 VM 초기화 작업 생성 |
-| GET | 에이전트 `/internal/operations/{operation_id}` | 초기화 작업 상태 조회 |
+| GET | `/internal/health` | 200: `ok`, `vm_running`, `vnc_ready`, `app_ready`, `vm_ready` 불리언 |
+| POST | `/internal/vm/reset` | 본문 `{"operation_id":"reset_0001"}`. 새 ID는 202, 같은 ID는 기존 작업을 200으로 반환 |
+| GET | `/internal/operations/{operation_id}` | 200: 작업의 `operation_id`, `status`, `ready`, 실패 시 `error` |
 
-종료 요청은 현재 `lease_id`와 요청 키를 검증해 과거 요청이 새 체험을 종료하지 않도록 구현합니다. 에이전트 API는 사설 인터페이스에서 서버 전용 인증을 사용하며 브라우저에 공개하지 않습니다. VM 경로·스냅샷·명령문은 고정 서버 설정을 사용하고, 준비 확인이 끝난 경우에만 복원 성공으로 처리합니다. 결과 문항·점수, 연결 정리, 기록 보관 기간은 후속 이슈에서 확정합니다.
+`GET /internal/health`의 `vm_ready`는 **조회 시점**의 VM 전원, 고정 VM 소유 VNC 리스너, 게스트 앱 준비 응답을 합친 값입니다. 특정 초기화의 `clean` 복원이 끝났다는 뜻은 아닙니다. #7 백엔드는 다음 참가자에게 VM을 배정하기 전에 자신이 요청한 `operation_id`의 `GET /internal/operations/{operation_id}`에서 `status: SUCCEEDED`와 `ready: true`를 확인해야 합니다. 백엔드의 `/api/ready`는 DB 준비 확인이며, 호스트 에이전트의 `VM_READY_URL`에 지정할 게스트 앱 준비 URL과 다릅니다.
+
+작업 ID는 `[A-Za-z0-9_-]{8,128}`이며, `PENDING`·`RUNNING`·`SUCCEEDED`·`FAILED` 중 하나입니다. 같은 ID 재요청은 재실행하지 않고 저장된 상태를 반환합니다. 다른 ID가 진행 중이면 409 `RESET_BUSY`, 형식은 맞지만 없는 ID 조회는 404 `OPERATION_NOT_FOUND`입니다. POST 본문의 ID와 GET 경로의 ID가 형식에 맞지 않으면 모두 400 `INVALID_OPERATION_ID`입니다. POST JSON 본문은 1~2,048바이트여야 합니다. 빈 본문·잘못된 JSON은 400 `INVALID_REQUEST`, 2,048바이트 초과는 413 `INVALID_REQUEST`입니다. 인증 누락·오류는 401 `UNAUTHORIZED`입니다. `vmrun` 실패·타임아웃, VNC 클라이언트 잔존, 준비 시간 초과는 작업을 `FAILED`로 기록하고 고정된 오류 코드(`VMRUN_FAILED`, `VMRUN_TIMEOUT`, `VNC_CLIENTS_ACTIVE`, `READY_TIMEOUT` 등)로 백엔드가 식별할 수 있게 합니다. 초기화 전 VNC 검사에서는 실제 활성 연결을 `VNC_CLIENTS_ACTIVE`, TCP 상태 조회 실패를 `VNC_PROBE_UNAVAILABLE`, 리스너가 고정 VM 소유임을 증명하지 못한 경우를 `VNC_OWNER_UNVERIFIED`로 구분합니다. VM 전원·고정 VM 소유 VNC 리스너·게스트 앱의 준비 응답이 모두 확인된 경우에만 `SUCCEEDED`와 `ready: true`를 반환합니다.
+
+최종 작업 상태를 SQLite에 저장하지 못하면 VM 복원을 반복하지 않고 저장만 제한적으로 재시도합니다. DB가 계속 사용 불가이면 초기화·작업 조회는 503 `JOURNAL_UNAVAILABLE`을 반환합니다. DB가 복구되고 워커가 없을 때 다음 요청에서 작업자 없이 남은 `PENDING`·`RUNNING`을 `FAILED`/`JOURNAL_WRITE_FAILED`로 정리합니다. 초기 `RUNNING` 저장에 실패했지만 최종 상태 저장이 가능하면 해당 작업은 `FAILED`/`JOURNAL_UNAVAILABLE`로 조회됩니다. 에이전트를 재시작해 복구한 작업은 `FAILED`/`AGENT_RESTARTED`입니다.
+
+VMX 경로·스냅샷·명령·준비 확인 URL은 호스트 환경에서 고정하며 요청 본문에서 받지 않습니다. 에이전트가 브라우저용 사용권 DB를 직접 바꾸지는 않습니다. 백엔드 수명 관리가 작업을 조회하고 성공·준비를 확인해 VM을 `READY`/`ACTIVE`로 전환합니다.
+
+## 후속 범위
+
+#13에서 게임 단계·선택·설문·점수 저장과 채점 결과를 추가합니다. 현재 수명 관리 요약을 게임 점수 저장 완료로 취급하지 않습니다. 실제 VMware·게스트 앱·Pages/Funnel 환경에서의 입력 제거와 종료·복원 검증, #26 격리 및 보관 기간 확인도 별도로 진행합니다.

@@ -1,0 +1,36 @@
+name: VM relay
+
+on:
+  pull_request:
+    paths:
+      - "vm-agent/vnc_loopback_relay.py"
+      - "vm-agent/tests/test_vnc_loopback_relay.py"
+      - ".github/workflows/vm-agent-relay.yml"
+  push:
+    branches: [main]
+    paths:
+      - "vm-agent/vnc_loopback_relay.py"
+      - "vm-agent/tests/test_vnc_loopback_relay.py"
+      - ".github/workflows/vm-agent-relay.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Relay test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Test VNC relay
+        run: python -m unittest discover -s vm-agent/tests -p test_vnc_loopback_relay.py -v

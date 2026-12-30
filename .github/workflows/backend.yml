@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "vm-agent/agent.py"
       - ".github/workflows/backend.yml"
   push:
     branches: [main]
     paths:
       - "backend/**"
+      - "vm-agent/agent.py"
       - ".github/workflows/backend.yml"
 
 permissions:

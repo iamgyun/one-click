@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !**/.env.example
+.dev.vars*
 *.pem
 *.key
 *.p12
@@ -37,6 +38,7 @@ logs/
 *.sqlite-*
 *.sqlite3
 *.sqlite3-*
+*.runtime.lock
 
 # VMware artifacts: keep on the VM host
 *.vmx
