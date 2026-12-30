@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.answers_maintenance import cleanup_if_ready, run_answers_maintenance
+from app.api.answers import router as answers_router
 from app.api.desktop import router as desktop_router
 from app.api.health import router as health_router
 from app.api.sessions import router as sessions_router
@@ -28,6 +30,7 @@ def create_app(settings: Settings | None = None, *, agent_client=None) -> FastAP
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         runtime_lock = None
         worker = None
+        answer_maintenance = None
         stopping = asyncio.Event()
         try:
             _app.state.lifecycle_wakeup = asyncio.Event()
@@ -43,6 +46,9 @@ def create_app(settings: Settings | None = None, *, agent_client=None) -> FastAP
                 )
                 await asyncio.to_thread(_app.state.lifecycle_service.recover)
                 worker = asyncio.create_task(run_lifecycle(_app.state, stopping))
+            # Complete startup cleanup before accepting requests, then run each minute.
+            await cleanup_if_ready(_app.state)
+            answer_maintenance = asyncio.create_task(run_answers_maintenance(_app.state, stopping))
             yield
         finally:
             stopping.set()
@@ -51,6 +57,8 @@ def create_app(settings: Settings | None = None, *, agent_client=None) -> FastAP
             if worker is not None:
                 # Keep ownership until bounded in-flight host calls have finished.
                 await worker
+            if answer_maintenance is not None:
+                await answer_maintenance
             if runtime_lock is not None and drained:
                 runtime_lock.release()
             engine.dispose()
@@ -80,6 +88,7 @@ def create_app(settings: Settings | None = None, *, agent_client=None) -> FastAP
     )
     application.include_router(health_router)
     application.include_router(sessions_router)
+    application.include_router(answers_router)
     application.include_router(desktop_router)
     application.include_router(bridge_router)
     return application

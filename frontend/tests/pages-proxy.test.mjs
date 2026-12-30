@@ -55,6 +55,219 @@ test('API requests keep the Pages origin and only forward approved headers', asy
   assert.deepEqual(await result.json(), { csrf_token: 'ok' });
 });
 
+test('answer pairing issuance preserves owner authentication and still requires Origin', async () => {
+  let calls = 0;
+  const options = {
+    method: 'POST',
+    headers: {
+      Origin: PAGE_ORIGIN,
+      Cookie: 'oneclick_session=owner',
+      'X-CSRF-Token': 'owner-csrf',
+      Authorization: 'Bearer must-not-forward',
+      'X-Edge-Secret': 'must-not-forward',
+    },
+    body: '{"contract_version":"incident-response.v1"}',
+  };
+  const result = await proxyRequest(context('/api/session/answer-pairings', options), 'api', async (target, init) => {
+    calls += 1;
+    assert.equal(target, `${FUNNEL_ORIGIN}/api/session/answer-pairings`);
+    assert.equal(init.headers.get('origin'), PAGE_ORIGIN);
+    assert.equal(init.headers.get('cookie'), 'oneclick_session=owner');
+    assert.equal(init.headers.get('x-csrf-token'), 'owner-csrf');
+    assert.equal(init.headers.get('authorization'), null);
+    assert.equal(init.headers.get('x-edge-secret'), SECRET);
+    return Response.json({ pairing_code: 'SYNTHETIC123' }, { status: 201 });
+  });
+  assert.equal(result.status, 201);
+  assert.equal(calls, 1);
+
+  const rejected = await proxyRequest(context('/api/session/answer-pairings', {
+    method: 'POST', body: '{}',
+  }), 'api', () => { throw new Error('owner issuance requires Origin'); });
+  assert.equal(rejected.status, 403);
+  assert.equal((await rejected.json()).error.code, 'ORIGIN_FORBIDDEN');
+});
+
+test('native claim and submission omit Origin while only submission forwards Bearer', async () => {
+  for (const path of ['/api/session/answer-pairings/claim', '/api/session/answers']) {
+    const result = await proxyRequest(context(path, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer synthetic-per-session-grant',
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'synthetic-final-request',
+      },
+      body: '{"synthetic":true}',
+    }), 'api', async (target, init) => {
+      assert.equal(target, `${FUNNEL_ORIGIN}${path}`);
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers.get('origin'), null);
+      assert.equal(init.headers.get('authorization'), path === '/api/session/answers'
+        ? 'Bearer synthetic-per-session-grant' : null);
+      assert.equal(init.headers.get('idempotency-key'), 'synthetic-final-request');
+      assert.equal(init.headers.get('x-edge-secret'), SECRET);
+      assert.equal(init.redirect, 'manual');
+      assert.equal(new TextDecoder().decode(init.body), '{"synthetic":true}');
+      return Response.json({ submitted: true });
+    });
+    assert.equal(result.status, 200, path);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+  }
+});
+
+test('answers GET preserves owner query and cookies but strips Bearer credentials', async () => {
+  const path = '/api/session/answers?session_id=11111111-1111-4111-8111-111111111111';
+  const result = await proxyRequest(context(path, {
+    headers: { Cookie: 'oneclick_session=owner', Authorization: 'Bearer must-not-forward' },
+  }), 'api', async (target, init) => {
+    assert.equal(target, `${FUNNEL_ORIGIN}${path}`);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.headers.get('cookie'), 'oneclick_session=owner');
+    assert.equal(init.headers.get('authorization'), null);
+    assert.equal(init.headers.get('x-edge-secret'), SECRET);
+    assert.equal(init.body, undefined);
+    return Response.json({ submission: null });
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { submission: null });
+});
+
+test('native Origin exemptions and Bearer forwarding never extend to browser routes', async () => {
+  for (const path of [
+    '/api/browser-session', '/api/session/start', '/api/session/desktop-access',
+    '/api/session/end', '/api/session/answer-pairings',
+  ]) {
+    const rejected = await proxyRequest(context(path, {
+      method: 'POST', headers: { Authorization: 'Bearer synthetic-grant' }, body: '{}',
+    }), 'api', () => { throw new Error('browser POST still requires Origin'); });
+    assert.equal(rejected.status, 403, path);
+
+    const accepted = await proxyRequest(context(path, {
+      method: 'POST',
+      headers: { Origin: PAGE_ORIGIN, Authorization: 'Bearer synthetic-grant' },
+      body: '{}',
+    }), 'api', async (_target, init) => {
+      assert.equal(init.headers.get('authorization'), null, path);
+      return Response.json({ ok: true });
+    });
+    assert.equal(accepted.status, 200, path);
+  }
+  for (const path of ['/api/availability', '/api/session/current', '/api/session/result']) {
+    const result = await proxyRequest(context(path, {
+      headers: { Authorization: 'Bearer synthetic-grant' },
+    }), 'api', async (_target, init) => {
+      assert.equal(init.headers.get('authorization'), null, path);
+      return Response.json({ ok: true });
+    });
+    assert.equal(result.status, 200, path);
+  }
+});
+
+test('a present Origin must match exactly even on native answer routes', async () => {
+  for (const path of ['/api/session/answer-pairings/claim', '/api/session/answers']) {
+    for (const origin of ['', 'null', 'https://attacker.invalid', `${PAGE_ORIGIN}/`, `${PAGE_ORIGIN}, ${PAGE_ORIGIN}`]) {
+      const result = await proxyRequest(context(path, {
+        method: 'POST', headers: { Origin: origin }, body: '{}',
+      }), 'api', () => { throw new Error('invalid Origin must not reach upstream'); });
+      assert.equal(result.status, 403, `${path}: ${origin}`);
+      assert.equal((await result.json()).error.code, 'ORIGIN_FORBIDDEN');
+    }
+    const duplicateOrigin = new Headers();
+    duplicateOrigin.append('Origin', PAGE_ORIGIN);
+    duplicateOrigin.append('Origin', PAGE_ORIGIN);
+    const duplicate = await proxyRequest(context(path, {
+      method: 'POST', headers: duplicateOrigin, body: '{}',
+    }), 'api', () => { throw new Error('duplicate Origin must not reach upstream'); });
+    assert.equal(duplicate.status, 403);
+
+    const accepted = await proxyRequest(context(path, {
+      method: 'POST', headers: { Origin: PAGE_ORIGIN }, body: '{}',
+    }), 'api', async () => Response.json({ ok: true }));
+    assert.equal(accepted.status, 200);
+  }
+});
+
+test('new answer routes expose their exact allowed methods', async () => {
+  for (const [path, method, allowed] of [
+    ['/api/session/answer-pairings', 'GET', 'POST'],
+    ['/api/session/answer-pairings/claim', 'GET', 'POST'],
+    ['/api/session/answers', 'PATCH', 'GET, POST'],
+  ]) {
+    const result = await proxyRequest(context(path, { method }), 'api', () => {
+      throw new Error('unsupported method must not reach upstream');
+    });
+    assert.equal(result.status, 405, `${method} ${path}`);
+    assert.equal(result.headers.get('allow'), allowed);
+  }
+});
+
+test('new answer body limits accept the boundary and reject excess regardless of declared length', async () => {
+  for (const [path, limit] of [
+    ['/api/session/answer-pairings', 2 * 1024],
+    ['/api/session/answer-pairings/claim', 2 * 1024],
+    ['/api/session/answers', 8 * 1024],
+  ]) {
+    const accepted = await proxyRequest(context(path, {
+      method: 'POST', headers: { Origin: PAGE_ORIGIN }, body: 'x'.repeat(limit),
+    }), 'api', async (_target, init) => {
+      assert.equal(init.body.byteLength, limit);
+      return Response.json({ ok: true });
+    });
+    assert.equal(accepted.status, 200, path);
+    for (const [headers, body] of [
+      [{}, 'x'.repeat(limit + 1)],
+      [{ 'Content-Length': '1' }, 'x'.repeat(limit + 1)],
+      [{ 'Content-Length': String(limit + 1) }, '{}'],
+    ]) {
+      const rejected = await proxyRequest(context(path, {
+        method: 'POST', headers: { Origin: PAGE_ORIGIN, ...headers }, body,
+      }), 'api', () => { throw new Error('oversized body must not reach upstream'); });
+      assert.equal(rejected.status, 413, path);
+      assert.equal((await rejected.json()).error.code, 'PAYLOAD_TOO_LARGE');
+    }
+  }
+});
+
+test('streamed answer bodies cancel early at each route limit despite a short declared length', async () => {
+  for (const path of [
+    '/api/session/answer-pairings', '/api/session/answer-pairings/claim', '/api/session/answers',
+  ]) {
+    let pulled = 0;
+    let cancelled = false;
+    const stream = new ReadableStream({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024));
+        if (pulled === 32) controller.close();
+      },
+      cancel() { cancelled = true; },
+    });
+    const result = await proxyRequest(context(path, {
+      method: 'POST',
+      headers: { Origin: PAGE_ORIGIN, 'Content-Length': '1' },
+      body: stream,
+      duplex: 'half',
+    }), 'api', () => { throw new Error('oversized streamed body must not reach upstream'); });
+    assert.equal(result.status, 413, path);
+    assert.equal(cancelled, true, path);
+    assert.ok(pulled < 32, `${path} read all ${pulled} chunks before rejecting`);
+  }
+});
+
+test('native submission redirects never reveal grant or upstream configuration', async () => {
+  const token = 'synthetic-per-session-grant';
+  const result = await proxyRequest(context('/api/session/answers', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: '{}',
+  }), 'api', async (_target, init) => {
+    assert.equal(init.redirect, 'manual');
+    return new Response(null, { status: 307, headers: { Location: `${FUNNEL_ORIGIN}/private?token=${token}` } });
+  });
+  assert.equal(result.status, 502);
+  assert.equal(result.headers.get('location'), null);
+  const body = await result.text();
+  for (const secret of [token, SECRET, FUNNEL_ORIGIN]) assert.ok(!body.includes(secret));
+});
+
 test('only a canonical fixed Funnel origin is accepted', async () => {
   const rejected = [
     'http://cosmohack.tail1234.ts.net',
@@ -245,6 +458,7 @@ test('desktop WebSocket preserves authentication and passes through only 101', a
       Upgrade: 'websocket',
       'Sec-WebSocket-Protocol': 'binary',
       'X-Edge-Secret': 'forged-by-browser',
+      Authorization: 'Bearer must-not-forward',
     },
   });
   const upgraded = { status: 101, webSocket: {} };
@@ -256,6 +470,7 @@ test('desktop WebSocket preserves authentication and passes through only 101', a
     assert.equal(init.headers.get('cookie'), 'oneclick_session=abc');
     assert.equal(init.headers.get('sec-websocket-protocol'), 'binary');
     assert.equal(init.headers.get('x-edge-secret'), SECRET);
+    assert.equal(init.headers.get('authorization'), null);
     return upgraded;
   });
   assert.equal(result, upgraded);

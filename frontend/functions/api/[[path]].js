@@ -1,15 +1,27 @@
 // Cloudflare Pages keeps the browser on one origin while the VM backend stays
 // on the Windows host. Only the fixed API and desktop routes use this proxy.
 const API_METHODS = new Map([
-  ['/api/browser-session', 'POST'],
-  ['/api/availability', 'GET'],
-  ['/api/session/start', 'POST'],
-  ['/api/session/current', 'GET'],
-  ['/api/session/desktop-access', 'POST'],
-  ['/api/session/end', 'POST'],
-  ['/api/session/result', 'GET'],
-]);
+  ['/api/browser-session', ['POST']],
+  ['/api/availability', ['GET']],
+  ['/api/session/start', ['POST']],
+  ['/api/session/current', ['GET']],
+  ['/api/session/desktop-access', ['POST']],
+  ['/api/session/end', ['POST']],
+  ['/api/session/result', ['GET']],
+  ['/api/session/answer-pairings', ['POST']],
+  ['/api/session/answer-pairings/claim', ['POST']],
+  ['/api/session/answers', ['GET', 'POST']],
+].map(([path, methods]) => [path, new Set(methods)]));
 const MAX_API_BODY_BYTES = 1024 * 1024;
+const API_BODY_LIMITS = new Map([
+  ['/api/session/answer-pairings', 2 * 1024],
+  ['/api/session/answer-pairings/claim', 2 * 1024],
+  ['/api/session/answers', 8 * 1024],
+]);
+const NATIVE_POST_PATHS = new Set([
+  '/api/session/answer-pairings/claim',
+  '/api/session/answers',
+]);
 const API_HEADERS = [
   'accept',
   'content-type',
@@ -63,7 +75,7 @@ function copyHeaders(source, names) {
   return headers;
 }
 
-async function readBoundedBody(request) {
+async function readBoundedBody(request, maxBytes) {
   const reader = request.body?.getReader();
   if (!reader) return new ArrayBuffer(0);
 
@@ -73,7 +85,7 @@ async function readBoundedBody(request) {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (size + value.byteLength > MAX_API_BODY_BYTES) {
+      if (size + value.byteLength > maxBytes) {
         // Stop the source before it produces the rest of an oversized upload.
         // A failed cancellation does not turn a known 413 into a 502.
         try {
@@ -141,7 +153,7 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
   }
 
   const origin = request.headers.get('origin');
-  if (origin && origin !== incoming.origin) {
+  if (origin !== null && origin !== incoming.origin) {
     return jsonError(403, 'ORIGIN_FORBIDDEN', 'Invalid request origin.');
   }
   if (isSocket) {
@@ -149,11 +161,11 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
         request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
       return jsonError(400, 'WEBSOCKET_REQUIRED', 'WebSocket upgrade required.');
     }
-  } else if (request.method !== API_METHODS.get(incoming.pathname)) {
+  } else if (!API_METHODS.get(incoming.pathname).has(request.method)) {
     return jsonError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.', {
-      Allow: API_METHODS.get(incoming.pathname),
+      Allow: [...API_METHODS.get(incoming.pathname)].join(', '),
     });
-  } else if (request.method === 'POST' && !origin) {
+  } else if (request.method === 'POST' && origin === null && !NATIVE_POST_PATHS.has(incoming.pathname)) {
     return jsonError(403, 'ORIGIN_FORBIDDEN', 'Request origin required.');
   }
 
@@ -162,6 +174,10 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
     : API_HEADERS);
   headers.set('X-Edge-Secret', config.secret);
   if (isSocket) headers.set('Upgrade', 'websocket');
+  if (!isSocket && incoming.pathname === '/api/session/answers' && request.method === 'POST') {
+    const authorization = request.headers.get('authorization');
+    if (authorization !== null) headers.set('Authorization', authorization);
+  }
 
   const target = `${config.origin}${incoming.pathname}${incoming.search}`;
   try {
@@ -181,11 +197,12 @@ export async function proxyRequest(context, kind, fetchUpstream = fetch) {
 
     let body;
     if (request.method === 'POST') {
+      const maxBytes = API_BODY_LIMITS.get(incoming.pathname) ?? MAX_API_BODY_BYTES;
       const declaredLength = Number(request.headers.get('content-length'));
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_API_BODY_BYTES) {
+      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
         return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
       }
-      body = await readBoundedBody(request);
+      body = await readBoundedBody(request, maxBytes);
       if (body === null) {
         return jsonError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
       }

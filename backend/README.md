@@ -2,7 +2,7 @@
 
 주 담당: @taehyeon-git. 보조: @harold820 (VM 에이전트·연동), @iamgyun (상태 전이·결과 API).
 
-Python 3.14 + FastAPI + SQLite + SQLAlchemy + Alembic을 사용합니다. 의존성은 **uv 0.14.0과 `uv.lock`**으로 관리합니다. 참가자 인증·단일 사용권에 더해 #7의 준비 확인·ACTIVE 전환·종료·만료·재접속 유예·초기화 작업을 구현합니다. FastAPI가 `/ws/desktop`의 실제 WebSocket/TCP 연결을 관리하며, 기존 화면 연결을 종료한 뒤에만 호스트 복원을 요청합니다.
+Python 3.14 + FastAPI + SQLite + SQLAlchemy + Alembic을 사용합니다. 의존성은 **uv 0.14.0과 `uv.lock`**으로 관리합니다. 참가자 인증·단일 사용권에 더해 #7의 준비 확인·ACTIVE 전환·종료·만료·재접속 유예·초기화와 #13의 회차별 최종 답안 저장·서버 채점을 구현합니다. FastAPI가 `/ws/desktop`의 실제 WebSocket/TCP 연결을 관리하며, 기존 화면 연결을 종료한 뒤에만 호스트 복원을 요청합니다.
 
 #27의 Pages·VNC 릴레이와 #28의 호스트 에이전트 계약을 사용합니다. 실제 VMware 환경의 복원·게스트 준비 URL·참가자 데이터 제거는 별도 현장 검증 대상입니다.
 
@@ -85,6 +85,14 @@ uv run --locked python -m app.lifecycle_cli retry-reset
 
 기본 화면 경로는 `Pages → Funnel → FastAPI /ws/desktop → Windows relay 5905 → VMware VNC 5903`입니다. WSL은 mirrored networking 전제를 확인합니다. [인프라 안내](../infra/README.md)를 따르고 `/ws/desktop`을 독립 websockify로 우회하지 않습니다. 우회 연결은 백엔드가 종료 완료를 보장할 수 없습니다.
 
+## VM 최종 답안 저장과 서버 채점
+
+[#9의 고정 계약](../scenarios/contracts/incident-response.v1.json)을 따릅니다. 웹 소유자가 쿠키·Origin·CSRF로 `POST /api/session/answer-pairings`를 호출하고, VM C# 호스트는 일회용 코드를 `/api/session/answer-pairings/claim`에서 회차 전용 토큰으로 교환합니다. EXE는 10문항과 28번 결정을 완성한 뒤 Bearer·Idempotency-Key로 `POST /api/session/answers`에 최종 snapshot을 제출합니다. 웹은 쿠키 인증의 `GET /api/session/answers?session_id=<UUID>`로 본인 저장 결과를 조회합니다.
+
+새 체험에는 `incident-response.v1`을 고정하며 서버가 정수 선택 ID로 점수·결말을 계산합니다. 22번은 실제 선택 항목의 집합을 사용합니다. 클라이언트 점수·결말·개인 입력 원문은 받지 않습니다. 답안과 결과는 회차당 하나만 확정하고, 응답 유실에는 같은 토큰·키·본문으로 최초 커밋 후 120초 동안 같은 receipt만 재응답합니다. 제출은 사용권을 연장하거나 VM을 자동 종료하지 않습니다.
+
+답안·receipt는 `max(원래 참가자 인증 만료, 제출 후 120초)`까지 보관합니다. 앱 시작 시와 실행 중 60초 간격의 정리 작업이 만료 결과와 불필요한 코드·토큰 digest를 제거합니다. 코드·토큰 원문은 저장하지 않습니다. #12 웹 화면과 #14 C# 전송 어댑터·제출 후 동결은 별도 연동 범위입니다. [최종 답안 제출 안내](../docs/answer-submission.md)에 전체 API·예시·오류·보관 정책을 정리했습니다.
+
 ## 설정
 
 우선순위는 실행 환경변수 → `backend/.env` → 기본값입니다. `.env`와 상대 DB 경로는 실행 위치와 관계없이 `backend/`를 기준으로 해석합니다.
@@ -115,7 +123,9 @@ uv run --locked python -m app.lifecycle_cli retry-reset
 
 ## DB와 마이그레이션
 
-`alembic upgrade head`로 `0003_lifecycle`까지 적용합니다. 참가자·체험·사용권에 더해 종료 이유·시각·재접속 기한, 초기화 작업과 참가자별 최신 종료 결과 포인터, 종료 요청 키를 저장합니다. 참가자 입력 원문은 저장하지 않습니다. API 시작 시 자동 마이그레이션이나 `create_all()`은 실행하지 않으며 수명 관리 활성화 시 준비되지 않은 DB는 시작을 거부합니다.
+`alembic upgrade head`로 `0004_answers`까지 적용합니다. 참가자·체험·사용권에 더해 종료 이유·시각·재접속 기한, 초기화 작업과 참가자별 최신 종료 결과 포인터, 종료 요청 키를 저장합니다. #13은 회차 계약 버전, 연결 코드·토큰 digest, claim 시도 예산, 유일한 최종 답안·서버 채점 결과와 receipt를 추가합니다. 참가자 입력 원문은 저장하지 않습니다. API 시작 시 자동 마이그레이션이나 `create_all()`은 실행하지 않으며 수명 관리 활성화 시 준비되지 않은 DB는 시작을 거부합니다.
+
+마이그레이션 전 체험의 `contract_version`은 null로 남습니다. 기존 회차의 코드 발급은 409 `CONTRACT_NOT_PINNED`로 거부하며 종료·복원 후 새 체험에서 연결합니다. 콘텐츠 버전을 과거 회차에 소급 지정하지 않습니다.
 
 - `vm_slots`는 `id = 1` 제약과 기본키로 **최대 한 행**만 허용합니다.
 - 최초 행은 `vm_id = demo-01`, `state = RESETTING`입니다. 실제 VM 준비를 확인하기 전에는 배정 가능한 `READY`로 간주하지 않습니다.
@@ -147,7 +157,9 @@ backend/
 │   ├── errors.py        # 공통 오류 응답
 │   ├── security.py      # 쿠키, CSRF, Origin, 화면 소유권 검증
 │   ├── session_service.py # 트랜잭션과 사용권 배정
-│   └── api/             # health.py, sessions.py, desktop.py
+│   ├── game_contract.py # 고정 문제·엄격한 답안 DTO·서버 채점
+│   ├── answers_service.py # 회차 연결·최종 제출·보관 정리
+│   └── api/             # 공개 API와 내부 화면 인증 라우터
 ├── migrations/         # Alembic 버전 관리
 ├── tests/              # 설정, API, DB 제약과 마이그레이션 검증
 ├── alembic.ini
@@ -179,8 +191,8 @@ GitHub Actions도 Windows와 Ubuntu에서 잠금 파일 설치, 위 검사와 �
 
 | 이슈 | 추가할 기능 |
 | --- | --- |
-| #9 | 통합 게임 단계·선택 이벤트 계약 |
-| #13 | 게임 선택·설문·점수 저장과 결과 조회. 현재 API는 수명 관리 요약만 제공 |
+| #12 | 웹의 회차 연결 코드·본인 제출 결과·서버 점수 UI |
+| #14 | C# 코드 claim·최종 답안 전송·응답 유실 재시도·제출 후 동결 |
 | #15·#16·#26 | 실제 배포, 연속 체험·복원·데이터 제거와 VM 격리 검증 |
 
-`GET /api/session/result`는 현재 `interrupted`/`reset_failed`, 종료 이유와 `scoring_pending:true`를 제공하며 퀴즈 점수를 저장했다고 표시하지 않습니다. 실제 VMware 복원·열린 화면과 참가자 데이터 제거는 [시연 체크리스트](../docs/demo-checklist.md)에 검증 커밋·환경·결과를 기록합니다.
+`GET /api/session/result`는 진행·복원 중에는 409이며 종료 후 `completed`/`interrupted`/`reset_failed`와 종료 이유를 반환합니다. `answer_status`와 `game_result`로 최종 제출 여부·저장된 점수를 구분하고, 동기 채점이므로 `scoring_pending:false`입니다. 미제출을 0점으로 만들거나 복원 실패로 점수를 삭제하지 않습니다. 실제 VMware 복원·열린 화면과 참가자 데이터 제거는 [시연 체크리스트](../docs/demo-checklist.md)에 검증 커밋·환경·결과를 기록합니다.

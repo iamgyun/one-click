@@ -5,11 +5,12 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.security import APIKeyCookie
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errors import ApiError
 from app.lifecycle import end_experience
-from app.models import BrowserSession, Experience, VmSlot
+from app.models import AnswerSubmission, BrowserSession, Experience, VmSlot
 from app.schemas import (
     AvailabilityResponse,
     BrowserSessionResponse,
@@ -81,6 +82,7 @@ def session_payload(experience: Experience | None, now: int) -> dict:
             "lease_id": experience.lease_id,
             "status": experience.status,
             "scenario": experience.scenario,
+            "contract_version": experience.contract_version,
             "expires_at": utc_string(experience.expires_at)
             if experience.expires_at is not None
             else None,
@@ -273,12 +275,25 @@ def lifecycle_result(request: Request) -> dict:
         operation = db.get(LifecycleOperation, outcome.operation_id)
         if operation is None or operation.status not in {"SUCCEEDED", "FAILED"}:
             raise ApiError(409, "RESULT_PENDING", "체험 환경을 정리하고 있습니다.")
+        submission = db.scalar(
+            select(AnswerSubmission).where(AnswerSubmission.experience_id == experience.id)
+        )
+        now = max(now, timestamp())
+        if browser.expires_at <= now:
+            raise ApiError(401, "AUTH_REQUIRED", "참가자 세션을 다시 생성해 주세요.")
+        game_result = submission.receipt if submission and submission.expires_at > now else None
         return {
             "result": {
-                "status": "reset_failed" if operation.status == "FAILED" else "interrupted",
+                "status": "reset_failed"
+                if operation.status == "FAILED"
+                else "completed"
+                if game_result
+                else "interrupted",
                 "session_id": experience.id,
                 "lease_id": experience.lease_id,
                 "reason": experience.end_reason,
-                "scoring_pending": True,
+                "scoring_pending": False,
+                "answer_status": "submitted" if game_result else "not_submitted",
+                "game_result": game_result,
             }
         }

@@ -76,6 +76,9 @@ def test_openapi_only_exposes_implemented_routes_and_docs_can_be_disabled(
             "/api/session/desktop-access",
             "/api/session/end",
             "/api/session/result",
+            "/api/session/answer-pairings",
+            "/api/session/answer-pairings/claim",
+            "/api/session/answers",
         }
         assert client.get("/docs").status_code == 200
         response = client.post("/api/session/end", json={})

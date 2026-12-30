@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.errors import ApiError
 from app.models import (
+    AnswerPairing,
+    AnswerSubmission,
     BrowserSession,
     EndKey,
     Experience,
@@ -87,7 +89,18 @@ def _schedule_reset(
     return operation
 
 
-def _finish(experience: Experience, now: int, reason: str) -> None:
+def _finish(db: Session, experience: Experience, now: int, reason: str) -> None:
+    # Preserve a consumed grant only for the short, immutable receipt replay.
+    submitted_pairing = db.scalar(
+        select(AnswerSubmission.pairing_id).where(AnswerSubmission.experience_id == experience.id)
+    )
+    for pairing in db.scalars(
+        select(AnswerPairing).where(AnswerPairing.experience_id == experience.id)
+    ):
+        pairing.code_hash = None
+        if pairing.id != submitted_pairing:
+            pairing.revoked_at = now
+            pairing.token_hash = None
     if experience.status in {"ENDED", "EXPIRED"}:
         return
     experience.status = "ENDED" if reason == "USER_ENDED" else "EXPIRED"
@@ -125,7 +138,7 @@ def end_experience(
     reason = "USER_ENDED"
     if experience.expires_at is not None and experience.expires_at <= now:
         reason = "SESSION_EXPIRED"
-    _finish(experience, now, reason)
+    _finish(db, experience, now, reason)
     _schedule_reset(db, slot, experience, now, reset_timeout_seconds)
     db.add(EndKey(browser_session_id=browser.id, key=key, lease_id=lease_id))
     return experience, True
@@ -174,7 +187,7 @@ class LifecycleService:
                 else None
             )
             if experience:
-                _finish(experience, now, "SERVER_RESTARTED")
+                _finish(db, experience, now, "SERVER_RESTARTED")
             operation = (
                 db.get(LifecycleOperation, slot.reset_operation_id)
                 if slot.reset_operation_id
@@ -206,7 +219,7 @@ class LifecycleService:
                     return
                 reason = self._expired_reason(db, experience, now)
                 if reason:
-                    _finish(experience, now, reason)
+                    _finish(db, experience, now, reason)
                     _schedule_reset(db, slot, experience, now, self.settings.reset_timeout_seconds)
                     return
                 if slot.state == "ACTIVE":
@@ -264,7 +277,7 @@ class LifecycleService:
                 experience = db.get(Experience, experience_id)
                 reason = self._expired_reason(db, experience, now)
                 if reason:
-                    _finish(experience, now, reason)
+                    _finish(db, experience, now, reason)
                     _schedule_reset(db, slot, experience, now, self.settings.reset_timeout_seconds)
                 elif isinstance(response, dict) and all(
                     response.get(field) is True
