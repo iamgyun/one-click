@@ -62,3 +62,11 @@ export function createDesktopRetry({
     },
   };
 }
+
+// An access response received in a hidden tab cannot be attached to noVNC.
+// Treat its replacement request as a retry, including the final-attempt limit.
+export function deferHiddenDesktopResponse(visibility, retry) {
+  if (visibility.visible()) return false;
+  retry.schedule();
+  return true;
+}

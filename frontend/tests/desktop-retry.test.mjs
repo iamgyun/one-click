@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDesktopRetry } from '../src/experience/desktopRetry.js';
+import { createDesktopRetry, deferHiddenDesktopResponse } from '../src/experience/desktopRetry.js';
 import { createDesktopVisibility } from '../src/experience/desktopVisibility.js';
 
 function harness() {
@@ -98,6 +98,44 @@ test('disconnect while hidden reports reconnecting before a visible retry', () =
   env.show();
   assert.deepEqual(env.delays, [750]);
   assert.equal(env.requests(), 1);
+  env.fire();
+  assert.equal(env.requests(), 2);
+  env.close();
+});
+
+test('a successful third retry response received while hidden cannot trigger a fifth access request', () => {
+  const env = harness();
+  env.visibility.run(); // initial access request
+  for (const delay of [750, 1500, 3000]) {
+    env.retry.schedule(); // previous access request failed
+    assert.equal(env.delays.at(-1), delay);
+    env.fire();
+  }
+  assert.equal(env.requests(), 4);
+  assert.deepEqual(env.delays, [750, 1500, 3000]);
+
+  // Retry 3 succeeded after the tab was hidden. The response cannot attach
+  // noVNC, but it must not reset or bypass the already exhausted retry budget.
+  env.hide();
+  assert.equal(deferHiddenDesktopResponse(env.visibility, env.retry), true);
+  assert.equal(env.statuses.at(-1), 'disconnected');
+  env.show();
+  assert.equal(env.pending(), 0);
+  assert.equal(env.requests(), 4);
+  assert.deepEqual(env.delays, [750, 1500, 3000]);
+  env.close();
+});
+
+test('a hidden access response waits for the remaining retry delay after returning', () => {
+  const env = harness();
+  env.visibility.run();
+  env.hide();
+  assert.equal(deferHiddenDesktopResponse(env.visibility, env.retry), true);
+  assert.equal(env.pending(), 0);
+  env.show();
+  assert.equal(env.pending(), 1);
+  assert.equal(env.requests(), 1);
+  assert.deepEqual(env.delays, [750]);
   env.fire();
   assert.equal(env.requests(), 2);
   env.close();

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { attachDesktop } from './desktopClient.js';
 import { createDesktopHeartbeat } from './desktopHeartbeat.js';
-import { createDesktopRetry } from './desktopRetry.js';
+import { createDesktopRetry, deferHiddenDesktopResponse } from './desktopRetry.js';
 import { createDesktopVisibility } from './desktopVisibility.js';
 import { desktopUrl, request } from './sessionApi.js';
 
@@ -55,10 +55,7 @@ export default function Desktop({ leaseId, csrfToken, onConnection, onReplaced }
           }),
         ]);
         if (cancelled || !targetRef.current) return;
-        if (!visibility.visible()) {
-          visibility.defer();
-          return;
-        }
+        if (deferHiddenDesktopResponse(visibility, retry)) return;
         const url = desktopUrl(access.websocket_url, leaseId, window.location);
         if (!url) {
           visibility.clearDeferred();
