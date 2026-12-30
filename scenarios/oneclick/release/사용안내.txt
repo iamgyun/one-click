@@ -69,7 +69,8 @@ Windows x64, .NET Framework 4.6.2 이상, Microsoft Edge WebView2 Runtime이 필
 06    웹 회차 연결과 최종 제출 (선택 사항, EXE 전용)
 
 웹에서 연결 코드를 발급받고 플레이 방법 또는 결과표의 ‘회차 연결’에서 12자를 입력하세요. 코드는 최대 2분간 유효합니다.
-결과표에서 ‘최종 제출’을 누르면 퀴즈 10개와 28번 선택을 함께 전송합니다. 제출을 시작한 뒤에는 답안을 바꿀 수 없습니다.
+웹에서 코드를 재발급하면 기존 연결은 만료됩니다. 제출 전 ‘다시 연결’에서 같은 회차의 새 코드를 입력하세요. 기존 답안은 유지됩니다.
+결과표에서 ‘최종 제출’을 누르면 퀴즈 10개와 28번 선택을 함께 전송합니다. 최초 제출이 연결 만료로 거절되면 같은 회차에 다시 연결한 뒤 직접 제출하세요.
 응답을 받지 못하면 ‘다시 시도’로 같은 답안을 재전송하세요. 창을 닫았거나 결과가 불확실하면 웹에서 제출 여부를 먼저 확인하세요.
 웹에서 결과를 확인하고 체험을 종료하세요. EXE의 ‘처음’은 웹 회차를 종료하거나 연결을 해제하지 않습니다.
 운영자는 웹과 API 준비 후 VM의 시스템 환경 변수 ONECLICK_PUBLIC_ORIGIN에 공개 HTTPS 주소를 설정하고 EXE를 실행하세요.
@@ -100,5 +101,6 @@ There are ten scored choices and five endings. On the results page, select Preve
 Use Results to return with the same score and choices. Before submission, Back to title clears local progress but keeps the same web session.
 Optional EXE connection requires the operator to set the machine variable ONECLICK_PUBLIC_ORIGIN to the public HTTPS origin before launch.
 Select Connect on the instructions or results screen and enter the 12-character code from the web within two minutes.
-Submit answers sends ten quiz choices and the decision in scene 28 and locks your answers. Retry sends the same request.
+If you request a new code, choose Reconnect before submitting. Use a code for the same session to keep your answers.
+Submit answers sends ten quiz choices and the decision in scene 28. If the first attempt is rejected because the connection expired, reconnect and submit manually. Retry sends the same request when confirmation is missing.
 If confirmation is missing, check your result on the web. End the session there. Close the EXE and restore the VM snapshot between participants.

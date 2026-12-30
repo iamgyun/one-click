@@ -15,7 +15,9 @@ internal static class AnswerClientTests
     private const string Session = "11111111-1111-4111-8111-111111111111";
     private const string Lease = "22222222-2222-4222-8222-222222222222";
     private const string Code = "7K2MX9Q4RC6D";
+    private const string NewCode = "VQPTAT7ZGDX5";
     private static readonly string Grant = new string('x', 43);
+    private static readonly string NewGrant = new string('y', 43);
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly DateTimeOffset Start = new DateTimeOffset(2027, 1, 1, 9, 0, 0, TimeSpan.Zero);
     private static readonly string Answers = @"{""answers"":{""11"":[2],""12"":[1],""13"":[2],""14"":[2],""15"":[0],
@@ -29,7 +31,8 @@ internal static class AnswerClientTests
     private static string Status(object data)
     {
         string status = Json.Serialize(data);
-        Check(!status.Contains(Grant) && !status.Contains(Code) && !status.Contains(Lease) &&
+        Check(!status.Contains(Grant) && !status.Contains(NewGrant) && !status.Contains(Code) &&
+            !status.Contains(NewCode) && !status.Contains(Lease) &&
             !status.Contains(Session), "only sanitized status should reach the WebView");
         return status;
     }
@@ -41,9 +44,10 @@ internal static class AnswerClientTests
         };
     }
 
-    private static object Claim(string version = AnswerClient.Version)
+    private static object Claim(string version = AnswerClient.Version, string session = Session,
+                                string lease = Lease, string token = null)
     {
-        return new { session_id = Session, lease_id = Lease, submission_token = Grant,
+        return new { session_id = session, lease_id = lease, submission_token = token ?? Grant,
             expires_at = Start.AddSeconds(30).ToString("o"), contract_version = version };
     }
 
@@ -63,6 +67,7 @@ internal static class AnswerClientTests
         internal readonly List<string> Bodies = new List<string>();
         internal readonly List<string> Keys = new List<string>();
         internal Func<Task<HttpResponseMessage>> Next = () => Task.FromResult(Reply(200, Claim()));
+        internal string ExpectedCode = Code, ExpectedGrant = Grant;
         internal int Calls;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken cancel)
@@ -74,12 +79,12 @@ internal static class AnswerClientTests
             if (req.RequestUri.AbsoluteUri == Origin + "/api/session/answer-pairings/claim")
             {
                 Check(req.Headers.Authorization == null && !req.Headers.Contains("Idempotency-Key"), "claim headers");
-                Check(body == Json.Serialize(new { pairing_code = Code }), "claim body");
+                Check(body == Json.Serialize(new { pairing_code = ExpectedCode }), "claim body");
             }
             else
             {
                 Check(req.RequestUri.AbsoluteUri == Origin + "/api/session/answers", "submission destination");
-                Check(req.Headers.Authorization.ToString() == "Bearer " + Grant, "grant");
+                Check(req.Headers.Authorization.ToString() == "Bearer " + ExpectedGrant, "grant");
                 var key = req.Headers.GetValues("Idempotency-Key").Single();
                 Guid parsed;
                 Check(Guid.TryParseExact(key, "D", out parsed), "request key");
@@ -87,12 +92,83 @@ internal static class AnswerClientTests
                 Check(map.Count == 6 && (string)map["session_id"] == Session && (string)map["lease_id"] == Lease &&
                     (string)map["contract_version"] == AnswerClient.Version && (string)map["scenario_id"] == "incident-response",
                     "bound metadata");
-                Check(body.Contains(@"""22"":[0,1,2]") && body.Contains(@"""28"":[0]") && !body.Contains(Grant),
+                Check(body.Contains(@"""22"":[0,1,2]") && body.Contains(@"""28"":[0]") &&
+                    !body.Contains(Grant) && !body.Contains(NewGrant),
                     "canonical selections");
                 Bodies.Add(body);
                 Keys.Add(key);
             }
             return await Next();
+        }
+    }
+
+    private static Task<HttpResponseMessage> RejectedGrant()
+    {
+        return Task.FromResult(Reply(401, new { error = new { code = "SUBMISSION_AUTH_REQUIRED" } }));
+    }
+
+    private static async Task TestPairingRecovery()
+    {
+        foreach (string scenario in new[] { "reissue", "invalidCode", "revokedGrant" })
+        {
+            var server = new Server();
+            using (var client = new AnswerClient(Origin, server, () => server.Now))
+            {
+                Status(await client.ClaimAsync(Code));
+                Check(client.State == "paired", "initial pairing");
+                if (scenario == "invalidCode")
+                {
+                    server.ExpectedCode = "R8TQ95BVK3DS";
+                    server.Next = () => Task.FromResult(Reply(403, new { error = new { code = "PAIRING_INVALID" } }));
+                    Check(Status(await client.ClaimAsync(server.ExpectedCode)).Contains("PAIRING_INVALID") &&
+                        client.State == "offline", "failed replacement drops old grant");
+                    // A failed claim must not erase the original session or lease binding.
+                    foreach (bool changeSession in new[] { true, false })
+                    {
+                        server.ExpectedCode = changeSession ? "A6MS5F8DE4G8" : "B9KEN3JHA2C9";
+                        var other = changeSession ? Claim(session: Lease) : Claim(lease: Session);
+                        server.Next = () => Task.FromResult(Reply(200, other));
+                        Check(Status(await client.ClaimAsync(server.ExpectedCode)).Contains("PAIRING_SESSION_MISMATCH") &&
+                            client.State == "offline", "replacement must match both identifiers");
+                    }
+                }
+                if (scenario == "revokedGrant")
+                {
+                    server.Next = RejectedGrant;
+                    Check(Status(await client.SubmitAsync(Answers)).Contains("SUBMISSION_AUTH_REQUIRED") &&
+                        client.State == "offline", "explicit rejection on first POST permits re-pairing");
+                }
+
+                int writes = scenario == "revokedGrant" ? 1 : 0;
+                server.ExpectedCode = NewCode;
+                server.Next = () => Task.FromResult(Reply(200, Claim(token: NewGrant)));
+                Status(await client.ClaimAsync(NewCode));
+                Check(client.State == "paired" && server.Bodies.Count == writes, "re-pair without auto-submit");
+                server.ExpectedGrant = NewGrant;
+                server.Next = () => Task.FromResult(Reply(201, Receipt()));
+                Status(await client.SubmitAsync(Answers));
+                Check(client.State == "submitted" && server.Bodies.Count == writes + 1, "submit with new grant");
+            }
+        }
+    }
+
+    private static async Task TestRejectedRetry()
+    {
+        var server = new Server();
+        using (var client = new AnswerClient(Origin, server, () => server.Now))
+        {
+            await client.ClaimAsync(Code);
+            server.Next = () => { throw new TaskCanceledException(); };
+            Status(await client.SubmitAsync(Answers));
+            Check(client.State == "retry", "first POST may have committed");
+            server.Next = RejectedGrant;
+            Status(await client.RetryAsync());
+            Check(client.State == "checkWeb", "rejected retry cannot unlock an uncertain submission");
+            await client.ClaimAsync(NewCode);
+            await client.SubmitAsync(Answers);
+            await client.RetryAsync();
+            Check(server.Calls == 3 && server.Bodies.Count == 2 && server.Bodies.Distinct().Count() == 1 &&
+                server.Keys.Distinct().Count() == 1 && client.State == "checkWeb", "no new claim or write after retry rejection");
         }
     }
 
@@ -186,7 +262,9 @@ internal static class AnswerClientTests
                 }
             }
         }
-        Console.WriteLine("PASS | claim, v1 DTO, 90/END_02, duplicate clicks, frozen retries, expiry, receipt checks");
+        await TestPairingRecovery();
+        await TestRejectedRetry();
+        Console.WriteLine("PASS | claim, re-pair, v1 DTO, 90/END_02, duplicate clicks, frozen retries, expiry, receipt checks");
     }
 
     private static int Main()

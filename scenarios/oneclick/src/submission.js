@@ -38,11 +38,12 @@ const submission=(()=>{
  function request(button){
    if(!host||!button.isConnected||modal.open||(!$('#howto')&&!$('#results')))return;
    let message;
-   if(state==='offline')message={type:'pair',lang:t('ko','en')};
-   else if(state==='paired'&&$('#results')){
+   if((state==='offline'&&button.id==='connectSession')||(state==='paired'&&button.id==='reconnectSession'))
+     message={type:'pair',lang:t('ko','en')};
+   else if(state==='paired'&&button.id==='submitAnswers'&&$('#results')){
      message=snapshot();
      if(!message)return update('paired','VALIDATION_ERROR');
-   }else if(state==='retry'&&$('#results'))message={type:'retry'};
+   }else if(state==='retry'&&button.id==='retryAnswers'&&$('#results'))message={type:'retry'};
    else return;
    const previous=state;
    retrying=message.type==='retry';
@@ -57,10 +58,10 @@ const submission=(()=>{
    if(state==='pairing'&&!['offline','paired'].includes(data.state))return;
    if(!busy())return;
    if(state==='sending'&&!['submitted','retry','checkWeb'].includes(data.state)){
-     // Only a local rejection before the first POST can unlock the choices.
+     // A rejected first attempt can be corrected. A lost response can only be retried.
      if(retrying)return;
      if(!(data.state==='paired'&&data.error==='VALIDATION_ERROR')&&
-        !(data.state==='offline'&&data.error==='SESSION_EXPIRED'))return;
+        !(data.state==='offline'&&['SESSION_EXPIRED','SUBMISSION_AUTH_REQUIRED'].includes(data.error)))return;
    }
    if(data.state==='submitted'){
      const {score,ending_stage_id}=data;
@@ -76,6 +77,8 @@ const submission=(()=>{
    switch(error){
      case 'UNCONFIGURED':return t('운영자에게 연결 주소 설정을 요청해 주세요.','Ask the operator to configure the service address.');
      case 'PAIRING_INVALID':return t('코드를 확인하거나 웹에서 새 코드를 발급받으세요.','Check the code or request a new one on the web.');
+     case 'PAIRING_SESSION_MISMATCH':return t('다른 회차의 코드입니다. 기존 회차의 새 코드를 입력하세요.','Different session. Use a new code for your original session.');
+     case 'SUBMISSION_AUTH_REQUIRED':return t('답안은 유지됩니다. 같은 회차의 새 코드로 다시 연결하세요.','Your answers are kept. Reconnect with a new code for this session.');
      case 'RATE_LIMITED':return t('시도가 너무 많습니다. 잠시 후 다시 시도하세요.','Too many attempts. Please try again later.');
      case 'CONTRACT_NOT_PINNED':
      case 'CONTRACT_VERSION_MISMATCH':return t('버전이 맞지 않습니다. 운영자에게 문의하세요.','Version mismatch. Please contact the operator.');
@@ -118,9 +121,12 @@ const submission=(()=>{
        title=t('제출 완료','Submitted');
        description=t('서버 채점 결과입니다. 웹에서 결과를 확인하고 체험을 종료하세요.','Server result. Review it on the web and end your session there.');break;
    }
+   const button=(key,text)=>`<button type="button" class="subtle" id="${key}" onclick="submission.request(this)">${text}</button>`;
+   const reconnect=state==='paired'?button('reconnectSession',t('다시 연결','Reconnect')):'';
+   const primary=id?button(id,label):'';
    return `<div class="sessionPanel" data-state="${state}" ${error?'data-error':''}>
     <div id="submissionStatus" role="status" tabindex="-1"><b>${title}</b> ${description}</div>
-    ${id?`<button type="button" class="subtle" id="${id}" onclick="submission.request(this)">${label}</button>`:''}</div>`;
+    ${reconnect&&primary?`<div class="sessionActions">${reconnect}${primary}</div>`:reconnect||primary}</div>`;
  }
  return {panel,request,busy,locked,get receipt(){return receipt}};
 })();

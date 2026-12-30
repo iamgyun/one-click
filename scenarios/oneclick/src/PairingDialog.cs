@@ -7,9 +7,10 @@ internal sealed class PairingDialog : Form
     private readonly TextBox input = new TextBox();
     internal string Code { get { return input.Text; } }
 
-    internal PairingDialog(bool english)
+    internal PairingDialog(bool english, bool reconnect)
     {
-        Text = english ? "ONECLICK  |  Connect" : "ONECLICK  |  회차 연결";
+        string action = english ? (reconnect ? "Reconnect" : "Connect") : (reconnect ? "다시 연결" : "회차 연결");
+        Text = "ONECLICK  |  " + action;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = ShowIcon = MinimizeBox = MaximizeBox = false;
@@ -28,6 +29,9 @@ internal sealed class PairingDialog : Form
                            : "웹에서 발급받은 코드는 최대 2분간 유효합니다. 하이픈은 생략해도 됩니다.",
             ForeColor = Color.FromArgb(192, 206, 229), Bounds = new Rectangle(18, 46, 300, 52)
         };
+        if (reconnect)
+            hint.Text = english ? "Use a new code for this session. Your answers will be kept."
+                                : "같은 회차에서 발급받은 새 코드를 입력하세요. 선택한 답안은 유지됩니다.";
         input.AccessibleName = prompt.Text;
         input.AccessibleDescription = hint.Text;
         input.Bounds = new Rectangle(20, 104, 296, 34);
@@ -43,7 +47,7 @@ internal sealed class PairingDialog : Form
             Bounds = new Rectangle(20, 184, 114, 38), FlatStyle = FlatStyle.Flat
         };
         var connect = new Button {
-            Text = english ? "Connect" : "연결", DialogResult = DialogResult.OK,
+            Text = action, DialogResult = DialogResult.OK,
             BackColor = Color.FromArgb(133, 243, 213), ForeColor = BackColor,
             Bounds = new Rectangle(144, 184, 172, 38), FlatStyle = FlatStyle.Flat, Enabled = false
         };

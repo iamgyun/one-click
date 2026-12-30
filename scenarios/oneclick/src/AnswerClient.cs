@@ -25,6 +25,7 @@ internal sealed class AnswerClient : IDisposable
     private bool disposed;
 
     internal string State { get; private set; }
+    internal bool CanPair { get { return !disposed && (State == "offline" || State == "paired"); } }
 
     internal AnswerClient(string origin)
         : this(origin, new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false },
@@ -63,7 +64,10 @@ internal sealed class AnswerClient : IDisposable
         State = state;
         error = code;
         if (state == "offline" || state == "checkWeb" || state == "submitted")
-            token = session = lease = payload = requestKey = null;
+            token = payload = requestKey = null;
+        // A lost connection must not let a different session inherit this run's answers.
+        if (disposed || state == "checkWeb" || state == "submitted")
+            session = lease = null;
         return Status();
     }
 
@@ -130,7 +134,7 @@ internal sealed class AnswerClient : IDisposable
         return "INVALID_RESPONSE";
     }
 
-    private async Task<object> PostAsync(bool pairing, string body)
+    private async Task<object> PostAsync(bool pairing, string body, bool retry = false)
     {
         var path = pairing ? "/api/session/answer-pairings/claim" : "/api/session/answers";
         try
@@ -161,6 +165,10 @@ internal sealed class AnswerClient : IDisposable
                         return pairing ? AcceptGrant(data) : AcceptReceipt(data);
                     var code = ErrorCode(data);
                     if (pairing) return SetState("offline", code);
+                    // A reissued code revokes the previous grant. Only an explicit rejection
+                    // of the first request is unambiguous. A retry might follow a saved result.
+                    if (!retry && status == 401 && code == "SUBMISSION_AUTH_REQUIRED")
+                        return SetState("offline", code);
                     if (status == 408 || status == 429 || status >= 500) return Uncertain(code);
                     return SetState("checkWeb", code);
                 }
@@ -183,11 +191,14 @@ internal sealed class AnswerClient : IDisposable
             return SetState("offline", "CONTRACT_VERSION_MISMATCH");
         string bearer = Field<string>(grant, "submission_token");
         if (!Regex.IsMatch(bearer, @"\A[A-Za-z0-9._~+/-]{32,512}={0,2}\z")) throw new InvalidDataException();
-        session = Id(grant, "session_id");
-        lease = Id(grant, "lease_id");
+        string nextSession = Id(grant, "session_id"), nextLease = Id(grant, "lease_id");
+        if (session != null && (session != nextSession || lease != nextLease))
+            return SetState("offline", "PAIRING_SESSION_MISMATCH");
         if (!DateTimeOffset.TryParse(Field<string>(grant, "expires_at"), System.Globalization.CultureInfo.InvariantCulture,
                 System.Globalization.DateTimeStyles.AssumeUniversal, out expires)) throw new InvalidDataException();
         if (expires <= now()) return SetState("offline", "SESSION_EXPIRED");
+        session = nextSession;
+        lease = nextLease;
         token = bearer;
         return SetState("paired");
     }
@@ -215,7 +226,7 @@ internal sealed class AnswerClient : IDisposable
 
     internal Task<object> ClaimAsync(string code)
     {
-        if (disposed || (State != "offline" && State != "paired")) return Task.FromResult(Status());
+        if (!CanPair) return Task.FromResult(Status());
         if (!ValidCode(code)) return Task.FromResult(SetState("offline", "PAIRING_INVALID"));
         SetState("offline");
         SetState("pairing");
@@ -250,7 +261,7 @@ internal sealed class AnswerClient : IDisposable
         if (disposed || State != "retry") return Task.FromResult(Status());
         if (now() >= retryUntil) return Task.FromResult(SetState("checkWeb", "RECEIPT_TIMEOUT"));
         SetState("sending");
-        return PostAsync(false, payload);
+        return PostAsync(false, payload, retry: true);
     }
 
     public void Dispose()

@@ -647,6 +647,11 @@ main:has(#safety){background:linear-gradient(110deg,#04101dea,#0c2035c4)}
 #results .sessionPanel{margin-top:0}
 #results .sessionPanel button{background:var(--a);color:var(--ink)}
 #results .sessionPanel button:hover{background:#fff}
+#results .sessionPanel[data-state=paired]{align-items:stretch;flex-direction:column}
+.sessionActions{display:flex;gap:8px}
+#results .sessionActions button{flex:1}
+#results #reconnectSession{background:transparent;color:var(--a)}
+#results #reconnectSession:hover{background:#81e6cd22}
 @media(max-width:760px),(max-height:710px){
  .sessionPanel{gap:9px;margin:8px 0 12px;padding:8px 10px;font-size:13px;line-height:1.4}
  .sessionPanel button{font-size:13px;padding:6px 9px}

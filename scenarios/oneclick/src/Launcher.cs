@@ -287,8 +287,8 @@ internal sealed class GuideWindow : Form
 
     private Task<object> PairAsync(bool english)
     {
-        if (answers.State != "offline") return Task.FromResult(answers.Status());
-        using (var dialog = new PairingDialog(english))
+        if (!answers.CanPair) return Task.FromResult(answers.Status());
+        using (var dialog = new PairingDialog(english, answers.State == "paired"))
         {
             if (dialog.ShowDialog(this) == DialogResult.OK) return answers.ClaimAsync(dialog.Code);
         }

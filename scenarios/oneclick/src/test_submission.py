@@ -52,42 +52,63 @@ def status_text(page, state):
     return status
 
 
-def receive(page, state, **fields):
+def dispatch(page, state, **fields):
     page.evaluate("""data => chrome.webview.dispatchEvent(new MessageEvent('message', {data}))""",
                   dict(type='session', state=state, **fields))
+
+
+def receive(page, state, **fields):
+    dispatch(page, state, **fields)
     return status_text(page, state)
 
 
 def locked(page):
     for action in ('poster', 'restart', 'logView', 'rewind'):
         assert not page.locator(f'button[onclick^="{action}("]:enabled').count(), action
-    assert not page.locator('#submitAnswers:enabled, #connectSession:enabled').count()
+    assert not page.locator('#submitAnswers:enabled, #connectSession:enabled, #reconnectSession:enabled').count()
     assert page.locator('#results .item').count() == 10
 
 
 def exercise(page, lang):
+    expected = []
+
+    def pair(*, reconnect=False, error=None):
+        page.locator('#reconnectSession' if reconnect else '#connectSession').click()
+        expected.append({'type': 'pair', 'lang': lang})
+        status_text(page, 'pairing')
+        assert not page.locator('.sessionPanel button:enabled, #begin:enabled').count()
+        message = receive(page, 'offline' if error else 'paired', error=error)
+        assert page.evaluate('sent') == expected
+        assert not page.locator('#reconnectSession' if error else '#connectSession').count()
+        return message
+
     if lang == 'en':
         page.locator('.language').click()
-    pair = {'type': 'pair', 'lang': lang}
     page.locator('#start').click()
     messages = {status_text(page, 'offline')}
     assert not page.locator('#howto input, #howto textarea').count()
     for error in ('UNCONFIGURED', 'RATE_LIMITED', 'PAIRING_INVALID'):
-        page.locator('#connectSession').click()
-        status_text(page, 'pairing')
-        assert not page.locator('#connectSession:enabled, #begin:enabled').count()
-        messages.add(receive(page, 'offline', error=error))
+        messages.add(pair(error=error))
     assert len(messages) == 4
-    page.locator('#connectSession').click()
-    receive(page, 'paired')
-    assert not page.locator('#submitAnswers, #connectSession').count()
+    connected = pair()
+    # Cancel in the native dialog returns the original paired state.
+    cancelled = pair(reconnect=True)
+    assert cancelled == connected
+    assert page.locator('#begin').is_enabled()
+    assert not page.locator('#submitAnswers').count()
     page.locator('#howto .howActions button[onclick="poster()"]').click()
 
     # Pairing survives a trip to the title screen and replay. Neither sends answers.
     page.evaluate(PLAY, route({11: 0, 22: [3], 28: 1}))
     status_text(page, 'paired')
     page.evaluate(PLAY, route({23: 0}, replay=True))
-    expected = [pair] * 4
+    # Re-pairing at the results cannot submit or clear the replayed choices.
+    choices = page.locator('#results .item').all_text_contents()
+    pair(reconnect=True, error='PAIRING_INVALID')
+    assert not page.locator('#submitAnswers:enabled').count()
+    pair()
+    pair(reconnect=True)
+    assert page.locator('#results .item').all_text_contents() == choices
     assert page.evaluate('sent') == expected
     submit = {'type': 'submit', 'answers': ANSWERS, 'final_choice': {'28': [0]}}
     page.locator('#submitAnswers').evaluate('b => { b.click(); b.click(); }')
@@ -118,17 +139,32 @@ def exercise(page, lang):
         r"els => els.map(el => el.textContent.replace(/\s+/g,''))") == ['80/100', '30/50', '50/50']
 
     page.reload()
+    expected.clear()
     if lang == 'en':
         page.locator('.language').click()
     page.evaluate(PLAY, route({22: [3, 1], 23: 0, 28: 1}))
-    page.locator('#connectSession').click()
-    receive(page, 'paired')
+    pair()
+    submit = {'type': 'submit', 'answers': {**ANSWERS, '22': [1, 3]}, 'final_choice': {'28': [1]}}
     page.locator('#submitAnswers').click()
-    assert page.evaluate('sent') == [pair, {'type': 'submit', 'answers': {**ANSWERS, '22': [1, 3]},
-                                           'final_choice': {'28': [1]}}]
-    receive(page, 'checkWeb', error='RECEIPT_TIMEOUT')
+    expected.append(submit)
+    # A first 401 permits connecting a fresh code and explicitly resending the same choices.
+    receive(page, 'offline', error='SUBMISSION_AUTH_REQUIRED')
+    assert not page.locator('#submitAnswers:enabled, #reconnectSession:enabled').count()
+    pair()
+    page.locator('#submitAnswers').click()
+    expected.append(submit)
+    assert page.evaluate('sent') == expected
+
+    # A 401 after an uncertain attempt cannot establish whether the first POST succeeded.
+    receive(page, 'retry', error='NETWORK_ERROR')
+    page.locator('#retryAnswers').click()
+    expected.append({'type': 'retry'})
+    dispatch(page, 'offline', error='SUBMISSION_AUTH_REQUIRED')
+    locked(page)
+    receive(page, 'checkWeb', error='SUBMISSION_AUTH_REQUIRED')
     locked(page)
     assert not page.locator('#retryAnswers:enabled').count()
+    assert page.evaluate('sent') == expected
 
 
 def main():
@@ -147,7 +183,7 @@ def main():
             page.close()
         browser.close()
     assert not errors, errors
-    print('PASS KO/EN compact guide, offline fallback, pairing, v1 payloads, retry and final results')
+    print('PASS KO/EN compact guide, offline fallback, re-pairing, v1 payloads, 401, retry and final results')
 
 
 if __name__ == '__main__':
