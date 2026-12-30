@@ -12,11 +12,15 @@ PR #24의 noVNC 화면은 같은 출처의 `/api/*`와 `/ws/desktop`을 사용�
 
 [Frontend 워크플로](../.github/workflows/frontend.yml)는 `taehyeon-git/one-click`의 `main`에서 기존 Pages 프로젝트로 배포한다. 포크를 갱신하거나 QR 주소를 바꿀 필요가 없다. 프론트엔드와 Pages Functions만 배포한다. FastAPI, DB 마이그레이션, 호스트 에이전트와 VMware는 gyoun이 별도로 관리한다.
 
-### 1. 기존 프로젝트 확인
+### 1. 기존 Pages 프로젝트의 운영 브랜치 전환
 
-1. gyoun이 Cloudflare의 **Workers & Pages → 기존 프로젝트 → Settings → Build → Branch control**에서 Production branch가 `main`인지 확인한다. 현재 정상 배포와 QR 주소를 기록한다.
-2. 전환할 때 포크의 자동 운영 배포를 끄고 Preview branch를 None으로 설정한다. 기존 프로젝트와 도메인은 유지한다. [Git 연동 프로젝트에서 Wrangler 사용](https://developers.cloudflare.com/pages/configuration/git-integration/#disable-automatic-deployments)
-3. 아래 표의 두 런타임 설정을 기존 Pages Production 환경에 유지한다. 배포용으로 해당 계정에만 `Account → Cloudflare Pages → Edit` 권한을 가진 전용 API 토큰을 준비한다. 토큰을 이슈, 채팅, 저장소 파일이나 빌드 변수에 남기지 않는다. [Cloudflare CI 인증 설정](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
+포크의 `main`이 예기치 않게 운영 주소에 배포되지 않도록 **포크 자동 배포를 먼저 끈다.** 기존 Pages 프로젝트와 도메인은 유지한다.
+
+1. gyoun이 현재 정상 배포의 커밋과 QR 주소를 기록하고 Cloudflare의 **Workers & Pages → 기존 프로젝트 → Settings → Build → Branch control**을 연다.
+2. Production branch는 `taehyeon-main`으로 둔 채 **Enable automatic production branch deployments**를 끈다. **Preview branch**도 **None**으로 설정하고 저장한다. [Cloudflare 자동 배포 중지 안내](https://developers.cloudflare.com/pages/configuration/git-integration/#disable-automatic-deployments)
+3. 자동 배포가 꺼진 것을 확인한 뒤 **Production branch**를 `taehyeon-main`에서 `main`으로 변경하고 저장한다. [Cloudflare 운영 브랜치 설정 안내](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/#custom-branches)
+4. **Branch control**을 다시 열어 운영 브랜치가 `main`, 포크 자동 운영 배포가 꺼짐, Preview branch가 **None**인지 확인한다. 세 설정이 모두 맞아야 3절의 첫 수동 배포를 진행한다.
+5. 아래 표의 두 런타임 설정을 기존 Pages Production 환경에 유지한다. 배포용으로 해당 계정에만 `Account → Cloudflare Pages → Edit` 권한을 가진 전용 API 토큰을 준비한다. 토큰을 이슈, 채팅, 저장소 파일이나 빌드 변수에 남기지 않는다. [Cloudflare CI 인증 설정](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
 
 ### 2. 원본 GitHub 저장소 설정
 
@@ -38,10 +42,10 @@ PR #24의 noVNC 화면은 같은 출처의 `/api/*`와 `/ws/desktop`을 사용�
 ### 3. 첫 배포와 운영 확인
 
 1. 참가자가 없을 때 서버와 웹의 호환성을 확인한다. API나 DB 변경이 함께 필요한 경우 자동 배포를 잠시 끄고 gyoun과 서버 반영 시점을 맞춘다.
-2. 원본 저장소 **Actions → Frontend → Run workflow**에서 `main`을 선택한다. 기본 실행은 검증만 한다. **운영 배포**를 하려면 배포 체크박스를 선택한다. 이 수동 선택은 자동 배포가 꺼져 있어도 동작한다.
+2. 1절의 브랜치 설정과 2절의 배포 키를 확인한 뒤 원본 저장소 **Actions → Frontend → Run workflow**에서 `main`을 선택한다. 첫 수동 배포는 `PAGES_DEPLOY_ENABLED`를 비워 둔 채 운영 배포 체크박스를 선택하고 실행한다. 체크하지 않으면 검증만 수행한다.
 3. Windows와 Ubuntu 검증이 모두 통과하면 Ubuntu에서 빌드한 `dist`를 같은 커밋의 `frontend/functions/`와 함께 배포한다. [Wrangler가 Functions를 찾도록](https://developers.cloudflare.com/pages/get-started/direct-upload/#functions) 작업 디렉터리는 `frontend/`로 유지한다. 배포 시작 전 최신 `main`과 웹 관련 파일이 다르거나 기존 프로젝트의 운영 브랜치가 `main`이 아니면 중단한다.
-4. Cloudflare의 운영 커밋과 실행 SHA를 대조하고 **기존 QR 주소**에서 아래 API와 화면 연결 점검을 마친 뒤 자동 배포를 켠다. `frontend/**`, `infra/pages/**`, `.github/workflows/frontend.yml`이 대상이다. 변수만 바꿨을 때는 새 수동 실행으로 반영한다.
-5. 장애가 나면 자동 배포를 끄고 진행 중이거나 대기 중인 배포를 확인한다. Pages의 **Deployments**에서 이전 정상 운영 배포의 **Rollback to this deployment**를 선택한다. [Cloudflare 롤백 안내](https://developers.cloudflare.com/pages/configuration/rollbacks/). 서버 변경은 별도로 복구한다. 수정 후 최신 `main`에서 새 워크플로를 실행한다.
+4. Cloudflare의 운영 커밋과 실행 SHA를 대조하고 **기존 QR 주소**에서 아래 API와 화면 연결 점검을 마친 뒤 원본 저장소의 `PAGES_DEPLOY_ENABLED`를 `true`로 설정한다. Cloudflare의 포크 자동 배포는 계속 꺼 둔다. `frontend/**`, `infra/pages/**`, `.github/workflows/frontend.yml`이 대상이다. 변수만 바꿨을 때는 새 수동 실행으로 반영한다.
+5. 장애가 나면 원본 저장소의 `PAGES_DEPLOY_ENABLED`를 `false`로 설정하고 진행 중이거나 대기 중인 배포를 확인한다. Pages의 **Deployments**에서 이전 정상 운영 배포의 **Rollback to this deployment**를 선택한다. [Cloudflare 롤백 안내](https://developers.cloudflare.com/pages/configuration/rollbacks/). 서버 변경은 별도로 복구한다. 수정 후 최신 `main`에서 새 워크플로를 실행한다.
 
 ## Pages 런타임 설정
 
