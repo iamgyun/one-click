@@ -138,6 +138,9 @@ internal sealed class GuideWindow : Form
     private readonly HashSet<string> sources = new HashSet<string>(StringComparer.Ordinal);
     private readonly Timer timeout = new Timer { Interval = 35000 };
     private readonly byte[] page = Launcher.Resource("gamestart.html");
+    private readonly AnswerClient answers = CreateAnswerClient();
+    private readonly JavaScriptSerializer messages = new JavaScriptSerializer { MaxJsonLength = 8192, RecursionLimit = 8 };
+    private bool handlingMessage;
 
     private readonly Icon appIcon;
     private bool pinEnabled, updatingBounds, updateQueued;
@@ -249,8 +252,84 @@ internal sealed class GuideWindow : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing) timeout.Dispose();
+        if (disposing && answers != null) answers.Dispose();
         base.Dispose(disposing);
         if (disposing && appIcon != null) appIcon.Dispose();
+    }
+
+    // Provisioned by the VM operator. Never take a host from the page, user environment or command line.
+    private static AnswerClient CreateAnswerClient()
+    {
+        if (Launcher.Check) return null;
+        try
+        {
+            string origin = Environment.GetEnvironmentVariable("ONECLICK_PUBLIC_ORIGIN", EnvironmentVariableTarget.Machine);
+            if (String.IsNullOrWhiteSpace(origin)) return null;
+            // Older Framework defaults may not include TLS 1.2. Preserve OS defaults on newer installations.
+            if ((int)System.Net.ServicePointManager.SecurityProtocol != 0)
+                System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
+            return new AnswerClient(origin);
+        }
+        catch (ArgumentException) { return null; }
+        catch (System.Security.SecurityException) { return null; }
+        catch (NotSupportedException) { return null; }
+    }
+
+    private void FromGuide(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (handlingMessage || e.Source != Home || browser.CoreWebView2.Source != Home) return;
+        string raw = e.WebMessageAsJson;
+        if (raw.Length > messages.MaxJsonLength) return;
+        handlingMessage = true;
+        // WebView2 callbacks must return before starting the modal dialog's message loop.
+        BeginInvoke(new Action(() => HandleMessage(raw)));
+    }
+
+    private Task<object> PairAsync(bool english)
+    {
+        if (!answers.CanPair) return Task.FromResult(answers.Status());
+        using (var dialog = new PairingDialog(english, answers.State == "paired"))
+        {
+            if (dialog.ShowDialog(this) == DialogResult.OK) return answers.ClaimAsync(dialog.Code);
+        }
+        return Task.FromResult(answers.Status());
+    }
+
+    private async void HandleMessage(string raw)
+    {
+        try
+        {
+            if (IsDisposed || Disposing || browser.CoreWebView2.Source != Home) return;
+            var message = messages.DeserializeObject(raw) as Dictionary<string, object>;
+            object type, lang;
+            if (message == null || !message.TryGetValue("type", out type)) return;
+            message.Remove("type");
+            object reply;
+            switch (type as string)
+            {
+                case "pair":
+                    if (message.Count != 1 || !message.TryGetValue("lang", out lang) ||
+                        !Object.Equals(lang, "ko") && !Object.Equals(lang, "en")) return;
+                    if (answers == null) reply = new { type = "session", state = "offline", error = "UNCONFIGURED" };
+                    else reply = await PairAsync((string)lang == "en");
+                    break;
+                case "submit":
+                    if (answers == null || message.Count != 2 || !message.ContainsKey("answers") ||
+                        !message.ContainsKey("final_choice")) return;
+                    reply = await answers.SubmitAsync(messages.Serialize(message));
+                    break;
+                case "retry":
+                    if (answers == null || message.Count != 0) return;
+                    reply = await answers.RetryAsync();
+                    break;
+                default: return;
+            }
+            if (!IsDisposed && !Disposing && browser.CoreWebView2.Source == Home)
+                browser.CoreWebView2.PostWebMessageAsJson(messages.Serialize(reply));
+        }
+        catch (ArgumentException) { /* Malformed page message. */ }
+        catch (InvalidOperationException) { /* Rejected JSON or a closing WebView. */ }
+        finally { handlingMessage = false; }
     }
 
     private void Stop(Exception error)
@@ -283,13 +362,18 @@ internal sealed class GuideWindow : Form
             settings.AreDevToolsEnabled = false;
             settings.AreBrowserAcceleratorKeysEnabled = false;
             settings.AreHostObjectsAllowed = false;
-            settings.IsWebMessageEnabled = false;
+            settings.IsWebMessageEnabled = true;
+            core.WebMessageReceived += FromGuide;
             settings.IsStatusBarEnabled = false;
             settings.IsPasswordAutosaveEnabled = false;
             settings.IsGeneralAutofillEnabled = false;
             core.PermissionRequested += (s, p) => p.State = CoreWebView2PermissionState.Deny;
             core.DownloadStarting += (s, d) => d.Cancel = true;
-            core.NavigationStarting += (s, n) => n.Cancel = n.Uri != Home;
+            bool initial = true;
+            core.NavigationStarting += (s, n) => {
+                n.Cancel = !initial || n.Uri != Home;
+                if (!n.Cancel) initial = false;
+            };
             core.NewWindowRequested += OpenSource;
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
                 CoreWebView2WebResourceRequestSourceKinds.All);
@@ -323,6 +407,7 @@ internal sealed class GuideWindow : Form
         try
         {
             if (IsDisposed || browser.CoreWebView2.Source != Home) return;
+            browser.CoreWebView2.NavigationCompleted -= Loaded;
             if (!e.IsSuccess) throw new IOException(e.WebErrorStatus.ToString());
             var core = browser.CoreWebView2;
             string links = await core.ExecuteScriptAsync("book.sources.map(s=>new URL(s.url).href)");
@@ -343,6 +428,13 @@ internal sealed class GuideWindow : Form
                 "const help=document.querySelector('#howto'),begin=document.querySelector('#begin');" +
                 "return help?.offsetHeight>0 && begin?.offsetHeight>0 && !begin.disabled})()");
             if (howTo != "true") throw new InvalidDataException("How-to page or begin button unavailable");
+            await core.ExecuteScriptAsync("document.querySelector('#connectSession')?.click()");
+            int attempts = 0;
+            while (await core.ExecuteScriptAsync("!!document.querySelector('.sessionPanel[data-state=offline][data-error]')") != "true")
+            {
+                if (++attempts > 50) throw new InvalidDataException("Native pairing status unavailable");
+                await Task.Delay(50);
+            }
             string first = await core.ExecuteScriptAsync(
                 "(()=>{document.querySelector('#begin').click();return scene?.id==='01' && " +
                 "document.querySelector('#actions button')?.textContent.trim()==='다음 단계'})()");
@@ -372,7 +464,7 @@ internal sealed class GuideWindow : Form
                     ", client " + ClientRectangle + ", browser " + browser.Bounds + ", taskbar " + ShowInTaskbar);
             File.WriteAllText(Path.Combine(Launcher.Storage, "check.log"),
                 "PASS | KO EN KO | GAME START bottom " + start + " | How to play | Scene 01 next bottom " + next +
-                " | Score 0/100 | Questions 0/10" +
+                " | Native bridge (offline) | Score 0/100 | Questions 0/10" +
                 " | [width,height,dpr,scenes] " + size + " | Sources " + sources.Count +
                 " | Taskbar " + ShowInTaskbar + " | Icon " + Icon.Width + "x" + Icon.Height +
                 " | Borderless | Client fills window | Fixed upper right " + Bounds + " | TopMost " + TopMost + " | ONECLICK");

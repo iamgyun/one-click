@@ -3,7 +3,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $folder = Join-Path $root 'release'
 $html = Join-Path $folder 'gamestart.html'
 $exe = Join-Path $folder 'gamestart.exe'
-$source = Join-Path $PSScriptRoot 'Launcher.cs'
+$sources = @('Launcher.cs', 'PairingDialog.cs', 'AnswerClient.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $manifest = Join-Path $PSScriptRoot 'app.manifest'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'The x64 Windows .NET Framework C# compiler was not found.' }
@@ -47,7 +47,7 @@ try {
 } finally { $archive.Dispose() }
 
 Copy-Item -LiteralPath (Join-Path $sdk "LICENSE.txt") -Destination (Join-Path $folder "WebView2-LICENSE.txt") -Force
-& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll /reference:System.Web.Extensions.dll "/win32icon:$icon" "/win32manifest:$manifest" "/out:$exe" @resources $source
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll /reference:System.Web.Extensions.dll /reference:System.Net.Http.dll "/win32icon:$icon" "/win32manifest:$manifest" "/out:$exe" @resources @sources
 if ($LASTEXITCODE -ne 0) { throw "C# compilation failed ($LASTEXITCODE)." }
 
 # The check uses a separate WebView2 profile under build and never shows a window.
