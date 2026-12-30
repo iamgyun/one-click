@@ -82,7 +82,9 @@ npm run preview
 
 ## CI
 
-`frontend/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → 세션 테스트 → `npm run build` 순서로 실행합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
+`frontend/`, `infra/pages/` 또는 [프론트엔드 워크플로](../.github/workflows/frontend.yml)가 바뀐 PR과 `main` 푸시에서 GitHub Actions가 실행됩니다. Ubuntu와 Windows에서 각각 Node.js 26으로 `npm ci` → 세션 테스트 → `npm run build` 순서로 실행합니다. 세션 테스트는 모의 API와 가상 시계를 사용하므로 실제 VM이나 백엔드가 필요하지 않습니다.
+
+Ubuntu에서는 잠금 파일로 설치한 Wrangler로 Pages Functions도 컴파일합니다. 두 운영체제의 검증이 모두 통과하면 원본 저장소의 `main`에서 기존 Cloudflare Pages 프로젝트로 배포할 수 있습니다. 자동 배포는 기본적으로 꺼져 있습니다. [초기 설정과 수동 배포, 롤백](../docs/pages-vm-proxy.md#원본-저장소에서-기존-pages로-배포)을 참고하세요.
 
 ## 폴더 구조
 
