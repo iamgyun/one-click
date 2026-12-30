@@ -1,6 +1,6 @@
 # ONECLICK 빌드와 검증 기록
 
-**2026-12-29 UTC**에 Windows x64에서 빌드와 실행을 확인했다. Python 3.11.9, Playwright 1.66.0, greenlet 3.5.6, Google Chrome과 WebView2 SDK 1.0.3537.50을 사용했다. 실행 안내와 빌드 명령은 [README](../README.md)에 있다.
+**2026-12-30 UTC**에 Windows x64에서 [#25](https://github.com/taehyeon-git/one-click/pull/25) 병합본에 회차 연결과 최종 제출을 추가해 검증했다. Python 3.11, Playwright, Google Chrome과 WebView2 SDK 1.0.3537.50을 사용했다. 실행 안내와 빌드 명령은 [README](../README.md)에 있다.
 
 ## 진행 순서
 
@@ -14,12 +14,25 @@
 
 ## 검사 결과
 
-`src/build.py`로 생성한 HTML이 배포 HTML과 일치했고, Windows x64에서 WebView2 자체 검사 및 아래 브라우저 검사를 통과했다. 검증용으로 다시 빌드한 EXE와 배포 EXE에 같은 HTML이 내장됐음을 확인했다. 각각 `--check`를 실행했다. [자동 검사 7종](../README.md#자동-검증-실행)이 모두 종료 코드 0으로 끝났다.
+`src/build.py`와 `src/launcher.ps1`로 배포 파일을 생성했다. EXE에 내장된 HTML과 배포 HTML의 SHA-256이 일치했다. WebView2 자체 검사와 [브라우저 검사 8종 및 Windows C# 검사](../README.md#자동-검증-실행)가 모두 종료 코드 0으로 끝났다.
+
+### 회차 연결과 제출
+
+| 검사 | 결과 |
+| --- | --- |
+| 배포 EXE `--check` | 실제 WebView2에서 회차 연결 클릭 → C#의 미설정 응답 → 오프라인 진행과 0점 시작을 확인했다. 운영 주소를 읽거나 네트워크 요청을 보내지 않는다. |
+| Windows 코드 입력창 | 한국어·영어에서 입력 마스킹, 제외 문자 거부, 하이픈·소문자 유효 코드 입력 후 연결 활성화, 입력을 지운 뒤 비활성화, 기본 버튼과 취소 버튼을 확인했다. |
+| [test_submission.py](../src/test_submission.py) | 모의 WebView에서 언어별 연결·오류, 되돌린 뒤의 최신 선택, 22의 실제 복수 선택, 28의 두 결정, 중복 클릭, 재시도, 서버 점수와 결말 우선 표시, 제출 후 변경 차단, 일반 브라우저에서 전송 없음 |
+| [test_answer_client.ps1](../src/test_answer_client.ps1) | 메모리 내 HTTP 응답으로 코드 교환과 버전 확인, 답안 형식·회차·사용권 검증, 201·200, 409·503, 만료·응답 유실, 동일 본문과 키 재사용, 다른 회차의 결과 거부를 확인했다. |
+
+추가로 별도 테스트 빌드에서 입력 코드를 자동으로 채우고 HTTP 응답을 모의했다. 실제 WebView2와 C# 사이에서 [#9 예시](https://github.com/taehyeon-git/one-click/issues/9)로 27개 장면을 진행하고 첫 제출 응답을 끊었다. 같은 키·본문으로 재시도해 200 응답을 받았고 결과표에 90점이 표시됐다. 배포 EXE에는 모의 서버나 예시 코드를 포함하지 않는다.
+
+### 기본 진행과 회귀 검사
 
 | 검사 | 확인 범위 |
 | --- | --- |
 | launcher.ps1 | WebView2 자체 검사, 작업 표시줄 아이콘, 우측 상단 고정, 제목 표시줄과 테두리 제거, 창 전체를 채우는 안내 화면, 항상 위 꺼짐, 한영 전환, 첫 화면과 11개 자료 |
-| 안내 창 종료 | 숨겨진 테스트 창의 WebView 컨트롤에 Alt+F4 명령을 전달하고 해당 안내 창이 종료되는지 확인했다. Windows가 제공하는 다른 종료 수단은 차단하지 않는다. |
+| 안내 창 종료 (#25 검증 기록) | 숨겨진 테스트 창의 WebView 컨트롤에 Alt+F4 명령을 전달하고 해당 안내 창이 종료되는지 확인했다. |
 | test_story.py | 전체 34장면, 회차별 27 또는 29장면, 5개 결말, 0점과 100점, 재추첨과 복습 |
 | test_review.py | 10문제 정오 조합 1,024개 × 마지막 선택 2개 × 언어 2개. 총 4,096건에서 예상 점수와 결말 일치 |
 | test_review.py | 22의 비어 있지 않은 15가지 조합을 모든 클릭 순서와 두 언어로 확인한 128건. 결과표 복습과 재도전 30건 |
@@ -32,14 +45,15 @@
 
 [화면 예시](screenshots/)는 배포 HTML에서 캡처했다. [한국어](screenshots/04-compact-ko.png)와 [영어](screenshots/05-compact-en.png) 모두 장면 16을 360×470에서 확인했다. [시나리오](OneClick-story.pdf)는 9쪽, [전체 대본](OneClick-scenario.pdf)은 18쪽이다. 결과표와 수칙이 각각 시나리오 9쪽과 대본 17쪽에 있다.
 
-검사 대상은 안내 도구와 문서다. 별도로 준비하는 모의 아이콘, 행사 VM의 실제 조작과 스냅샷 복원, 서버 연동은 포함하지 않았다. 장면은 안내 버튼으로 진행하며 외부 앱 입력이나 파일 상태가 점수에 영향을 주지 않는다.
+[회차 연결](screenshots/11-connect.png)과 [제출 완료](screenshots/12-submitted.png)는 모의 WebView로 확인한 화면이다. 실제 [#12 웹](https://github.com/taehyeon-git/one-click/issues/12)·[#13 API](https://github.com/taehyeon-git/one-click/issues/13)·Pages를 통한 발급·저장·본인 조회, 행사 VM의 실제 조작과 스냅샷 복원은 검증하지 않았다. 외부 앱 입력이나 파일 상태는 채점에 포함하지 않는다.
 
 ## 배포 파일 SHA-256
 
-[배포 폴더](../release/)의 파일 식별값이다. 실행 파일은 Windows PE x64 GUI 형식으로, 크기는 9,946,624바이트다. 빌드 시점에 따라 EXE 해시가 달라질 수 있어 내장 HTML도 따로 대조했다.
+[배포 폴더](../release/)의 파일 식별값이다. 실행 파일은 Windows PE x64 GUI 형식으로, 크기는 9,979,904바이트다. 빌드 시점에 따라 EXE 해시가 달라질 수 있어 내장 HTML도 따로 대조했다.
 
 | 파일 | SHA-256 |
 | --- | --- |
-| `release/gamestart.exe` | `7595F54E477BF2890FF312063734745B14799E387D48BD2241A4FDF7AC053F6F` |
-| `release/gamestart.html` | `BDC8AA73C33A551C7892091A2FBC66C257772456CD6FBB0B5B62FA898DDF01F0` |
+| `release/gamestart.exe` | `8BC31A57129F292A1B382F0B5020A7A023EEE7883592DFDDD6B2479CA184B7AF` |
+| `release/gamestart.html` | `8B1CE89D86B17B826F9462CB94E218EEFB96E7AF0AACD6BCA77CAA8154C99A8F` |
+| `release/사용안내.txt` | `A19B3ECDEAF0B60EBB6765C8435C80E512F22F000B9B692F576130A2A5B90933` |
 | `release/props/report.txt` | `3625F7479C908C62B65D89D2A3DFF18291E3A4EE8248AE3B23CEF3362542BA84` |

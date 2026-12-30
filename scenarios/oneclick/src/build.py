@@ -12,7 +12,7 @@ book['en']=translations(book)
 out=root/'release'
 out.mkdir(parents=True,exist_ok=True)
 page=(base/'player.html').read_text('utf8')
-for filename,key in [('sound.js','SOUND'),('engine.js','ENGINE')]:
+for filename,key in [('sound.js','SOUND'),('submission.js','SUBMISSION'),('engine.js','ENGINE')]:
     page=page.replace('__'+key+'__',(base/filename).read_text('utf8'))
 page=page.replace('__VIGNETTE__',(base/'capsule-art.svg').read_text('utf8').replace("'","&#39;").replace('\n',' '))
 page=page.replace('__STORY__',json.dumps(book,ensure_ascii=False).replace('</','<\\/'))

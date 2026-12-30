@@ -638,8 +638,29 @@ main:has(#safety){background:linear-gradient(110deg,#04101dea,#0c2035c4)}
  #safety h2{font-size:16px}
  #safety .safetyActions button{min-height:35px;padding-block:6px}
 }
+.sessionPanel{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 18px;padding:12px 14px;border:1px solid #81e6cd55;background:#81e6cd0e;border-radius:8px;font-size:14px;line-height:1.5;color:#d1e2ed}
+.sessionPanel b{color:var(--a)}
+.sessionPanel[data-error] b{color:#ffcf83}
+.sessionPanel button{flex:none;color:var(--a);border-color:#81e6cd88;font-weight:700}
+.sessionPanel button:hover:not(:disabled){background:#81e6cd22}
+#results:has(.sessionPanel) .stats{margin-bottom:0;border-bottom:0}
+#results .sessionPanel{margin-top:0}
+#results .sessionPanel button{background:var(--a);color:var(--ink)}
+#results .sessionPanel button:hover{background:#fff}
+@media(max-width:760px),(max-height:710px){
+ .sessionPanel{gap:9px;margin:8px 0 12px;padding:8px 10px;font-size:13px;line-height:1.4}
+ .sessionPanel button{font-size:13px;padding:6px 9px}
+ #howto:has(.sessionPanel) .howSafe{margin-bottom:0}
+ #howto:has(.sessionPanel) li{padding-block:6px}
+}
+@media(max-height:550px){
+ #howto:has(.sessionPanel) li{padding-block:4px}
+ #howto:has(.sessionPanel) .howKicker{float:right;margin-top:6px}
+ .sessionPanel{margin-block:6px;padding:5px 8px}
+}
 </style></head>
 <body><div id="bg"></div><main></main><dialog id="modal"><div class="head"><h2 id="caption"></h2><button class="subtle" onclick="this.closest('dialog').close()">닫기 ×</button></div><div id="info"></div></dialog>
 <script>__SOUND__</script>
 <script>const book=__STORY__;</script>
+<script>__SUBMISSION__</script>
 <script>__ENGINE__</script></body></html>

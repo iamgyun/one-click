@@ -11,7 +11,7 @@
 | 파일 | 용도 |
 | --- | --- |
 | [gamestart.exe](release/gamestart.exe) | Windows VM에서 실행하는 안내 창 |
-| [gamestart.html](release/gamestart.html) | 브라우저에서 여는 같은 안내 화면 |
+| [gamestart.html](release/gamestart.html) | 브라우저용 오프라인 안내와 로컬 채점 |
 | [report.txt](release/props/report.txt) | 윤재하와 한서윤의 가상 논문 원고 |
 | [사용안내](release/사용안내.txt) | 준비물, 실행 방법, 회차 운영 |
 | [기능 명세서](docs/specification.md) | 장면 흐름, 상태·채점·엔딩·데이터 구조 |
@@ -36,6 +36,30 @@ report.txt       ← release/props/report.txt
 
 이 폴더에 포함된 체험 소품은 `report.txt` 한 개입니다. 첫 장면에서 원고를 확인하고 17에서 같은 파일을 다시 엽니다. 27에서 두 사람이 확인하는 표 7의 04:17~04:18은 ‘측정값 없음’으로 표시됩니다. 실제 개인 문서·계정 정보 대신 제공된 논문 소품과 가상 문자열을 사용합니다. 안내 도구는 별도 체험 파일을 실행하거나 완료 상태를 감시하지 않습니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
 
+## 웹 회차 연결과 답안 제출 (EXE 전용)
+
+[#9의 제출 규격](https://github.com/taehyeon-git/one-click/issues/9)에 맞춘 EXE 기능입니다. 실제 운영에는 [#12 웹 화면](https://github.com/taehyeon-git/one-click/issues/12)과 [#13 API 및 Pages 경로](https://github.com/taehyeon-git/one-click/issues/13)가 필요합니다. 연결을 건너뛰어도 끝까지 플레이할 수 있습니다.
+
+1. 웹에서 현재 회차의 연결 코드를 발급받습니다. EXE의 플레이 방법 또는 결과표에서 **회차 연결**을 누르고 12자 코드를 입력합니다. 코드는 최대 2분간 유효합니다.
+2. 결과표에서 답안을 검토하고 **최종 제출**을 누릅니다. 퀴즈 10개의 선택과 28번의 결정을 한 번에 보냅니다. 이야기 속 논문 제출 버튼은 답안을 전송하지 않습니다.
+3. **제출 완료**가 표시되면 서버가 확정한 점수와 결말을 확인합니다. 응답을 받지 못했다면 **다시 시도**로 같은 요청만 재전송합니다. 창을 닫았거나 **웹에서 확인 필요**가 표시되면 웹에서 제출 여부를 확인합니다. 체험 종료도 웹에서 진행합니다.
+
+### 운영자 설정
+
+VM 이미지 준비 시 관리자 PowerShell에서 `ONECLICK_PUBLIC_ORIGIN`을 **참가자 웹과 같은 공개 HTTPS 주소**로 설정합니다. 아래 예시 주소를 실제 운영 주소로 바꾸세요. 경로, 쿼리, 로그인 정보, 비밀값을 넣지 않습니다.
+
+```powershell
+[Environment]::SetEnvironmentVariable('ONECLICK_PUBLIC_ORIGIN', 'https://play.example.com', [EnvironmentVariableTarget]::Machine)
+```
+
+EXE는 실행할 때 시스템 설정을 한 번 읽습니다. 주소를 변경하면 재실행하세요. 미설정 시 회차 연결을 누르면 설정 안내가 표시되며 기본 플레이와 로컬 채점은 유지됩니다. 독립 HTML에는 회차 연결과 전송 기능이 표시되지 않습니다.
+
+| 플레이 방법에서 회차 연결 | 제출 완료 예시 |
+| --- | --- |
+| ![회차 연결](docs/screenshots/11-connect.png) | ![서버 점수와 결말](docs/screenshots/12-submitted.png) |
+
+위 두 화면은 WebView 메시지를 모의한 테스트에서 캡처했습니다.
+
 ## 참가자 흐름과 조작
 
 ```mermaid
@@ -57,7 +81,8 @@ flowchart TD
 - 결말은 제출 여부와 특정 대응 선택의 조합으로 결정됩니다.
 - 결과표의 `예방·대응 수칙 보기`에서 키로거와 랜섬웨어의 예방법, 의심될 때의 행동과 국내 상담 번호를 확인합니다. `← 결과표`는 점수와 선택 내역을 유지합니다. `처음 화면으로`는 회차를 초기화합니다.
 - `이전`, `기록`, 결과표의 다시 시작 기능은 돌아간 장면부터 이후 선택·점수를 지웁니다. 언어 전환은 현재 진행을 유지합니다.
-- 진행 기록은 실행 중 메모리에 있습니다. 창을 닫거나 HTML을 새로고침하면 새 회차가 시작됩니다.
+- 제출을 시작하면 처음으로 돌아가거나 선택을 바꿀 수 없습니다. 제출 전의 초기화는 로컬 진행만 지우고 웹 회차 연결은 유지합니다.
+- 창을 닫으면 로컬 기록과 연결 정보가 사라집니다. 아직 제출하지 않았다면 웹에서 새 코드를 발급받아 다시 연결하세요. EXE 재실행이나 HTML 새로고침으로 웹에 제출한 결과가 지워지지는 않습니다.
 - EXE 안내 창은 제목 표시줄과 테두리 없이 오른쪽 위에 고정됩니다. 안내 창을 선택하고 `Alt+F4`를 누르면 종료됩니다. 다른 앱에 가려지면 작업 표시줄의 편지 아이콘으로 돌아옵니다.
 
 ### 화면 예시
@@ -109,12 +134,13 @@ Python과 Google Chrome을 설치한 뒤 별도의 가상 환경에서 실행합
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-foreach ($name in @('test_story','test_compact','test_languages','test_spinner','test_backup','test_review','test_safety')) {
+foreach ($name in @('test_story','test_compact','test_languages','test_spinner','test_backup','test_review','test_safety','test_submission')) {
     & .\.venv\Scripts\python.exe -B -X utf8 "src/$name.py"
     if ($LASTEXITCODE -ne 0) { throw "$name failed" }
 }
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/test_answer_client.ps1
 ```
 
-테스트는 별도 headless Chrome 컨텍스트에서 로컬 HTML과 미리 정한 선택을 사용합니다. 실제 VM 복원이나 참가자의 개인 데이터를 대상으로 하지 않습니다. 검증 범위와 실행 결과는 [검증 기록](docs/verification.md)을 참고하세요.
+브라우저 검사는 headless Chrome에서 로컬 HTML과 미리 정한 선택을 사용합니다. Windows용 C# 검사는 메모리 안에서 HTTP 응답을 모의하며 운영 주소나 실제 연결 코드가 필요 없습니다. 검증 범위와 실행 결과는 [검증 기록](docs/verification.md)을 참고하세요.
 
 이미지·소품·라이브러리의 출처는 [출처 및 배포 자료](docs/assets.md)를 참고하세요.

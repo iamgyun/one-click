@@ -49,7 +49,7 @@ function toggleSound(){
 const soundButton=()=>`<button class="sound" aria-pressed="${soundOn}" onclick="toggleSound()">${soundLabel()}</button>`;
 const soundTrace = [4,8,15,7,19,30,11,6,15,42,23,10,18,8,4].map((height,i) => `<i style="height:${height}px;--beat:${i*65}ms"></i>`).join('');
 function poster(){
-  if(spinning)return;
+  if(spinning||submission.locked())return;
   modal.close();bg.className='';document.body.className='';scene=null;historyLog=[];pending=null;roll=null;
   main.innerHTML=`<div id="poster"><img src="__POSTER__" alt="ONECLICK. One click can change everything."><div class="episode"><div aria-hidden="true">${soundTrace}</div><span>${tx(book.subtitle)}</span><div aria-hidden="true">${soundTrace}</div></div><button id="start" class="primary" onclick="playStart()">GAME START</button><div class="settings">${langButton()}${soundButton()}</div><p>${tx('실제 아이디와 비밀번호는 입력하지 마세요.')}</p></div>`;
   scrollTo(0,0);
@@ -59,6 +59,7 @@ function playStart(){
  howTo();
 }
 function howTo(){
+ const disabled=submission.busy()?'disabled':'';
  const block=(n,title,text)=>`<li><span>${n}</span><div><strong>${title}</strong><p>${text}</p></div></li>`;
  main.innerHTML=`<section id="howto">
  <div class="howNav"><span class="brand">ONE<b>CLICK</b></span>${langButton()}${soundButton()}</div>
@@ -68,7 +69,8 @@ function howTo(){
  ${block('02',t('활동을 마치면 안내 창으로 돌아오세요','Return to the guide after each task'),t('작업 표시줄의 편지 아이콘을 누르고 ‘다음 단계’로 넘어가세요.','Select the envelope on the taskbar, then choose Next.'))}
  ${block('03',t('퀴즈 10문제, 한 문제당 10점','10 questions, 10 points each'),t('점수는 화면 위에 보여요. ‘이전’으로 돌아가면 그때부터 다시 채점해요.','See your score at the top. Going Back resets answers from that point.'))}
  </ol><p class="howSafe"><span aria-hidden="true">!</span>${t('실제 아이디, 비밀번호, 개인정보는 입력하지 마세요.','Never use real IDs, passwords or personal details.')}</p>
- <div class="howActions"><button class="subtle" onclick="poster()">← ${t('이전','Back')}</button><button id="begin" class="primary" onclick="show('01')">${t('체험 시작','Begin')}</button></div></div></section>`;
+ ${submission.panel()}
+ <div class="howActions"><button class="subtle" onclick="poster()" ${disabled}>← ${t('이전','Back')}</button><button id="begin" class="primary" onclick="show('01')" ${disabled}>${t('체험 시작','Begin')}</button></div></div></section>`;
  scrollTo(0,0);
 }
 function situation(){
@@ -89,11 +91,12 @@ function meter(){
  return `<span>${t('퀴즈','Quiz')} <b id="quizCount">${graded.length} / 10</b></span><div class="pips" aria-hidden="true">${bars}</div><span>${t('점수','Score')} <b id="liveScore">${score} / 100</b></span>`;
 }
 function header(){
+ const locked=submission.locked();
  return `<header><div class="brand">ONE<b>CLICK</b></div><span class="flag">${t('새보다 먼저 온 이유　 /　체험 진행 안내','Why I Got Here Before the Birds　 /　Guide')}</span>
- <nav>${langButton()}${soundButton()}<button onclick="logView()">${t('기록','History')}</button><button onclick="references(true)">${t('자료','Sources')}</button><button onclick="restart()">${t('처음','Restart')}</button></nav></header>`;
+ <nav>${langButton()}${soundButton()}${locked?'':`<button onclick="logView()">${t('기록','History')}</button>`}<button onclick="references(true)" ${submission.busy()?'disabled':''}>${t('자료','Sources')}</button>${locked?'':`<button onclick="restart()">${t('처음','Restart')}</button>`}</nav></header>`;
 }
 function restart(){
- if(spinning)return;
+ if(spinning||submission.locked())return;
  popup(t('처음으로 돌아갈까요?','Return to the title screen?'),`<p>${t('현재 회차의 선택과 점수가 초기화됩니다.','This will clear your choices and score for this run.')}</p><button class="primary" onclick="poster()">${t('처음으로','Start over')}</button>`);
 }
 function popup(title,html){
@@ -107,16 +110,17 @@ function references(full,ids){
  popup(full?t('참고 자료와 출처','Sources'):t('이 장면의 참고 자료','Sources for this scene'),`<p><small>${t('내용은 오프라인으로 읽을 수 있습니다. 제목을 누르면 인터넷에서 원문을 엽니다. 조사는 각각 대상과 질문이 다릅니다.','Read the summaries offline. Select a title to open the original online. The surveys asked different groups different questions.')}</small></p>${cards}`);
 }
 function logView(){
+ if(submission.locked())return;
  popup(t('이번 회차의 기록','Your history'),`<small>${t('장면을 선택하면 그때로 돌아갑니다. 이후의 선택과 점수는 초기화됩니다.','Choose a scene to return to it. Your choices and points from that scene onward will be cleared.')}</small>`+
  (historyLog.length?[...historyLog].reverse().map(r=>`<button onclick="rewind('${r.id}')"><b class="num">${r.id}</b><span>${tx(all[r.id].title)}<br><small>${labelText(r.label)}</small></span><span class="go">↶</span></button>`).join(''):t('<p>아직 마친 장면이 없습니다.</p>','<p>No completed scenes yet.</p>')));
 }
 function goBack(){
- if(spinning)return;
+ if(spinning||submission.locked())return;
  if(pending){show(scene.id);return}
  if(historyLog.length)rewind(historyLog.at(-1).id);
 }
 function rewind(id){
- if(spinning)return;
+ if(spinning||submission.locked())return;
  let i=historyLog.findIndex(r=>r.id===id);if(i<0)return;
  historyLog=historyLog.slice(0,i);modal.close();audio('rewind');show(id);
 }
@@ -167,6 +171,7 @@ function updateMore(){
 window.addEventListener('scroll',updateMore,{passive:true});
 window.addEventListener('resize',updateMore);
 function show(id,refresh=false){
+ if(submission.locked())return;
  scene=all[id];
  if(!refresh){selected=[];pending=null;if(id==='19')roll=null}
  const s=scene;
@@ -272,24 +277,31 @@ function advance(){
 function results(){
  const decisions=historyLog.filter(r=>r.points!==null),ending=historyLog.find(r=>Number(r.id)>=29&&Number(r.id)<=33);
  const sum=items=>items.reduce((n,r)=>n+r.points,0);
- const group=(label,a,b)=>`<span>${label} <b>${sum(decisions.slice(a,b))} / ${(b-a)*10}</b></span>`;
- const reflection=decisions.some(r=>!r.points)?t('점수를 놓친 장면에서 당시 선택과 다른 대응을 비교할 수 있습니다.','Review the decisions where you missed points and compare your choices with other responses.'):t('열 문제를 모두 맞혔습니다. 오늘의 결정을 실제 상황에서도 기억해 주세요.','All ten answers were correct. Remember those choices if this happens to you.');
+ const locked=submission.locked(),receipt=submission.receipt;
+ const score=receipt?.score??{total:sum(decisions),account_protection:sum(decisions.slice(0,5)),ransomware_response:sum(decisions.slice(5))};
+ const group=(label,points)=>`<span>${label} <b>${points} / 50</b></span>`;
+ const reflection=receipt?t('아래는 체험 중 선택한 답안과 연습용 해설입니다. 문항별 채점은 웹에서 확인하세요.','These are your choices and practice notes. Check the web for the server’s grading of each question.'):
+ decisions.some(r=>!r.points)?t('점수를 놓친 장면에서 당시 선택과 다른 대응을 비교할 수 있습니다.','Review the decisions where you missed points and compare your choices with other responses.'):t('열 문제를 모두 맞혔습니다. 오늘의 결정을 실제 상황에서도 기억해 주세요.','All ten answers were correct. Remember those choices if this happens to you.');
  const entries=decisions.map(r=>{
  const s=all[r.id], right=s.options.find(o=>o.points);
- return `<div class="item"><b>${r.id}　${tx(s.title)}　 /　${r.points}${t('점',' pts')}</b><p>${t('내 선택','You chose')}　${labelText(r.label)}</p>${r.points?'':`<p>${t('다시 고른다면','Consider')}　${tx(right.label)}</p>`}${s.mode==='multi'&&r.selected?connectionReview(s,r):''}<button onclick="rewind('${r.id}')">${t("여기서 다시 시작","Replay from here")} ↶</button></div>`;
+ const replay=locked?'':`<button onclick="rewind('${r.id}')">${t("여기서 다시 시작","Replay from here")} ↶</button>`;
+ const points=receipt?'':`　 /　${r.points}${t('점',' pts')}`;
+ return `<div class="item"><b>${r.id}　${tx(s.title)}${points}</b><p>${t('내 선택','You chose')}　${labelText(r.label)}</p>${r.points?'':`<p>${t('다시 고른다면','Consider')}　${tx(right.label)}</p>`}${s.mode==='multi'&&r.selected?connectionReview(s,r):''}${replay}</div>`;
  }).join('');
- main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${t('결과표','Results')}</div><h1>${tx(all[ending.id].title)}</h1>
- <div class="score">${sum(decisions)} <small>/ 100</small></div><div class="stats">${group(t('키로거와 계정 보호','Keyloggers and account safety'),0,5)}${group(t('랜섬웨어 대응','Ransomware response'),5,10)}</div>
+ main.innerHTML=header()+`<section id="results"><div class="kicker">ONECLICK　 /　${t('결과표','Results')}</div><h1>${tx(all[receipt?.ending_stage_id??ending.id].title)}</h1>
+ <div class="score">${score.total} <small>/ 100</small></div><div class="stats">${group(t('키로거와 계정 보호','Keyloggers and account safety'),score.account_protection)}${group(t('랜섬웨어 대응','Ransomware response'),score.ransomware_response)}</div>
+ ${submission.panel(true)}
  <h2>${t('내일을 위한 한 가지','One thing for tomorrow')}</h2><p>${t('오늘 잃어버리면 가장 곤란할 파일을 마지막으로 백업에서 직접 열어 본 건 언제인가요?','Think of the file you’d hate most to lose today. When did you last open a copy of it from your backup?')}</p>
  <p style="margin:18px 0">${t('의심되는 PC의 사용을 멈추고 네트워크와 외장 저장장치를 분리하세요. 다른 기기로 보안팀에 알리고 안전한 기기에서 계정을 보호하세요. 국내 해킹·개인정보침해 상담은 국번 없이 <b>118</b>입니다.','Stop using the affected PC. Disconnect it from the network and external storage. Notify security from another device and secure your accounts from a trusted one. In South Korea, call <b>118</b> for help with hacking or privacy incidents.')}</p>
  <p>${reflection}</p><details><summary>${t('내 선택 10개 확인하기','Review all 10 choices')}</summary>${entries}</details>
- <div class="tools"><button class="subtle" onclick="rewind('02')">${t('첫 번째 클릭부터','First click')}</button><button class="subtle" onclick="rewind('14')">${t('수신자 경고부터','Warn recipients')}</button><button class="subtle" onclick="rewind('18')">${t('몸값 요구부터','Ransom decision')}</button><button class="subtle" onclick="rewind('28')">${t('제출 결정부터','Submission decision')}</button></div>
- <button class="primary" id="openSafety" onclick="safetyPage()">${t('예방·대응 수칙 보기','Prevention & response')}</button></section>`;
+ ${locked?'':`<div class="tools"><button class="subtle" onclick="rewind('02')">${t('첫 번째 클릭부터','First click')}</button><button class="subtle" onclick="rewind('14')">${t('수신자 경고부터','Warn recipients')}</button><button class="subtle" onclick="rewind('18')">${t('몸값 요구부터','Ransom decision')}</button><button class="subtle" onclick="rewind('28')">${t('제출 결정부터','Submission decision')}</button></div>`}
+ <button class="primary" id="openSafety" onclick="safetyPage()" ${submission.busy()?'disabled':''}>${t('예방·대응 수칙 보기','Prevention & response')}</button></section>`;
  scrollTo(0,0);
 }
 // Final reference page. Keep the scored run intact when returning to the results.
 let resultsView;
 function safetyPage(){
+ if(submission.busy())return;
  const review=$('#results details');
  if(review)resultsView={expanded:review.open,y:scrollY};
  const icon=path=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
@@ -312,7 +324,7 @@ function safetyPage(){
  t('<strong>랜선을 뽑고 Wi-Fi를 끄세요.</strong> 몸값을 보내지 말고, 감염을 제거한 뒤 안전한 백업으로 복원하세요.','<strong>Unplug Ethernet and turn off Wi-Fi.</strong> Don’t pay. Remove the malware before restoring a clean backup.'))}
  </div>
  <div class="reportLine"><b>${t('의심되면 즉시 보안팀에 알리세요.','Alert your security team now.')}</b><span>${t('국내 해킹 상담','Korea helpline')} ${phone}<strong>118</strong></span></div>
- <div class="safetyActions"><button id="safetyBack" class="subtle" onclick="returnToResults()">← ${t('결과표','Results')}</button>${action('처음 화면으로','poster()')}</div>
+ <div class="safetyActions"><button id="safetyBack" class="subtle" onclick="returnToResults()">← ${t('결과표','Results')}</button>${submission.locked()?'':action('처음 화면으로','poster()')}</div>
  </section>`;
  scrollTo(0,0);
  $('#safetyHeading').focus({preventScroll:true});
