@@ -1,0 +1,7 @@
+{
+  "name": "one-click-pages-deploy",
+  "private": true,
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}
