@@ -7,6 +7,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.errors import ApiError
+from app.game_contract import CONTRACT_VERSION
 from app.models import BrowserSession, Experience, StartKey, VmSlot
 
 
@@ -115,6 +116,7 @@ def start_experience(
         lease_id=str(uuid4()),
         scenario=scenario,
         status="PREPARING",
+        contract_version=CONTRACT_VERSION,
         created_at=now,
         preparation_deadline=now + preparation_timeout_seconds,
         expires_at=None,

@@ -1,8 +1,8 @@
 # API 계약과 구현 상태
 
-현재 구현은 익명 인증·단일 사용권에 #7의 서버 수명 관리와 실제 WebSocket/TCP 화면 중계를 연결합니다. #27의 Pages 경로와 #28의 호스트 에이전트 API를 사용합니다.
+현재 구현은 익명 인증·단일 사용권에 #7의 서버 수명 관리와 실제 WebSocket/TCP 화면 중계, #13의 회차별 최종 답안 저장·서버 채점을 연결합니다. #27의 Pages 경로와 #28의 호스트 에이전트 API를 사용합니다.
 
-`LIFECYCLE_ENABLED=false`가 기본값이므로 별도 설정 없이 실제 VM을 호출하지 않습니다. 활성화한 서버는 시작 시 기존 사용권을 중단하고 자체 초기화 작업을 생성·복구합니다. WebSocket/TCP 정리와 지정 작업의 성공을 확인한 경우에만 `READY`로 전환합니다. 실제 VM의 복원·게스트 준비 서비스·참가자 데이터 제거와 공개 배포는 현장 검증이 필요합니다. 게임 선택·점수 저장은 #13의 후속 범위입니다.
+`LIFECYCLE_ENABLED=false`가 기본값이므로 별도 설정 없이 실제 VM을 호출하지 않습니다. 활성화한 서버는 시작 시 기존 사용권을 중단하고 자체 초기화 작업을 생성·복구합니다. WebSocket/TCP 정리와 지정 작업의 성공을 확인한 경우에만 `READY`로 전환합니다. 실제 VM의 복원·게스트 준비 서비스·참가자 데이터 제거와 공개 배포는 현장 검증이 필요합니다. 최종 답안은 안내 화면의 명시적 선택만 평가하며, 웹 UI·EXE 전송 연동은 #12·#14의 후속 범위입니다.
 
 ## 구현된 경로
 
@@ -17,7 +17,11 @@
 | POST | `/api/session/desktop-access` | 쿠키 + Origin + CSRF + 본문 `lease_id` | 200: 화면 주소, 409: 본인 준비 중, 403: 접근 불가 |
 | POST | `/api/session/heartbeat` | 쿠키 + Origin + CSRF + 본문 `lease_id` | 200 `{"ok":true}`: 연결된 화면의 활동 갱신, 403/409: 사용권·연결 거부 |
 | POST | `/api/session/end` | 쿠키 + Origin + CSRF + Idempotency-Key + 본문 `lease_id` | 202: 종료·복원 예약, 200: 이미 끝난 본인 체험 |
-| GET | `/api/session/result` | 쿠키 | 200: 본인 최신 수명 관리 결과/null, 409: 진행·복원 중 |
+| POST | `/api/session/answer-pairings` | 소유 웹: 쿠키 + Origin + CSRF | 201: 현재 ACTIVE 회차의 연결 코드 발급/재발급 |
+| POST | `/api/session/answer-pairings/claim` | EXE C#: 일회용 연결 코드 | 200: 회차 전용 제출 토큰 |
+| POST | `/api/session/answers` | EXE C#: Bearer + Idempotency-Key | 201: 최초 저장·서버 채점, 200: 같은 요청 receipt |
+| GET | `/api/session/answers?session_id=<UUID>` | 소유 웹: 쿠키 | 200: 본인 최종 제출 결과 또는 미제출 null |
+| GET | `/api/session/result` | 쿠키 | 200: 본인 최신 종료·복원 상태와 저장된 게임 결과/null, 409: 진행·복원 중 |
 | GET | `/internal/desktop-auth` | 신뢰 프록시 전용 헤더와 원본 쿠키·Origin | 204: 연결 허용, 401/403: 거부 |
 | WebSocket | `/ws/desktop?lease_id=<UUID>` | 쿠키 + Origin + 현재 ACTIVE 사용권 | 바이너리 RFB 중계. 인증 실패·비활성·만료 시 거부 |
 
@@ -74,7 +78,9 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 | `lease_id` | UUID v4 | 해당 체험의 VM 사용권. 과거 연결과 현재 배정을 구분 |
 | `vm_id` | `demo-01` | 고정된 단일 VM |
 | `scenario` | `incident-response` | 입력 유출 → 파일 잠금 → 대응·복구 통합 미션 |
-| `stage_id` | 시나리오별 문자열, 예정 | 단계가 바뀌어도 세션/사용권 유지. 구체적인 단계·이벤트는 #9에서 확정 |
+| `contract_version` | `incident-response.v1` | 새 체험에 고정하는 문제·선택·채점·결말 버전 |
+| `stage_id` | `01`~`34` 문자열 | #9의 고정 장면 ID. 단계가 바뀌어도 세션/사용권 유지 |
+| `question_id` / `choice_id` | 두 자리 문자열 / 고정 정수 | 최종 답안 계약의 문제 키와 선택 ID. 표시 순서·번역으로 재계산하지 않음 |
 
 ## 시작과 현재 사용권
 
@@ -111,6 +117,8 @@ QR에는 공통 웹 주소만 넣습니다. 웹 진입 시 `/api/browser-session
 준비 기한은 배정 시 `PREPARATION_TIMEOUT_SECONDS`(기본 60초)로 기록합니다. `PREPARING`에서는 화면 접근을 허용하지 않습니다. 수명 관리가 실제 에이전트 준비를 확인한 뒤 ACTIVE·만료 시각을 설정합니다.
 
 `GET /api/session/current`는 본인이 소유한 현재 VM 포인터의 체험을 반환하며, 없거나 다른 참가자가 사용 중이면 `session: null`입니다. 인증 쿠키가 없으면 401입니다. 종료된 현재 체험은 복원 완료까지 ENDED/EXPIRED로 조회되고, 성공 후 포인터를 해제하면 null입니다. worker 주기 전에 만료된 ACTIVE가 잠시 보이더라도 화면 인증·시작 재요청은 서버 시각으로 별도 검사해 거부합니다.
+
+새 체험은 생성 시 `incident-response.v1`을 고정합니다. `0005_answers` 이전의 체험에는 버전을 소급 지정하지 않습니다. 기존 버전 없는 회차의 답안 연결은 409 `CONTRACT_NOT_PINNED`이며 종료·복원 후 새 체험에서 시작합니다.
 
 ## 화면 접속 정보
 
@@ -162,12 +170,22 @@ Pages의 `ORIGIN_SHARED_SECRET`을 백엔드에도 설정하면 HTTP/WS의 `X-Ed
     "session_id": "9b33e0ea-9a27-4e46-b287-02706c31f705",
     "lease_id": "a5b69c21-7ed1-4e5e-bc2f-49092f00efce",
     "reason": "USER_ENDED",
-    "scoring_pending": true
+    "scoring_pending": false,
+    "answer_status": "not_submitted",
+    "game_result": null
   }
 }
 ```
 
-초기화 실패 결과는 `reset_failed`입니다. 이 API는 **수명 관리 요약**이며 퀴즈 선택·점수·설문을 저장하거나 채점했다고 표시하지 않습니다. 종료 시각·이유는 DB에 보존하며 입력 원문은 저장하지 않습니다. 실제 게임 결과는 #13에서 확장합니다.
+위는 최종 답안을 제출하지 않고 종료한 예시입니다. 최종 제출·복원 성공이면 `status: completed`, `answer_status: submitted`이며 `game_result`에 저장된 submission을 포함합니다. 복원 실패는 `reset_failed`를 유지하면서 이미 저장된 `game_result`를 보존합니다. 채점은 동기 처리하므로 `scoring_pending`은 false이며, 미제출은 `answer_status`로 구분합니다. 미제출에 임의의 0점·완료 결과를 만들지 않습니다.
+
+## VM 최종 답안과 본인 결과
+
+참가자는 VM 안내 도구에서 진행한 뒤 결과표에서 최종 답안 전체를 제출합니다. 웹에서 발급한 일회용 코드를 C# 호스트가 claim하고, 회차 전용 Bearer로 `POST /api/session/answers`를 호출합니다. 네이티브 요청에 브라우저 쿠키를 복사하지 않으며, 제출 토큰을 세션 종료·화면 제어·결과 조회 인증으로 사용하지 않습니다.
+
+10개 문제와 28번 최종 결정을 엄격하게 검증하고 서버가 최대 100점과 결말을 계산합니다. `GET /api/session/answers`는 수명 관리 결과와 별도로 ACTIVE 중에도 본인 회차의 저장 여부를 확인할 수 있습니다. 최초 저장은 201, 같은 토큰·키·정규화 본문의 재전송은 최초 커밋 후 120초 동안 같은 receipt와 200을 반환합니다. 제출은 체험 시간을 연장하거나 VM을 자동 종료하지 않습니다.
+
+답안·receipt는 원래 참가자 인증 만료 시각과 120초 receipt 창 중 늦은 시각까지 보관하고, 정리 작업이 만료 데이터를 제거합니다. 실제 선택 ID·요청/응답 필드·권한·재전송·보관·오류·남은 UI/EXE 연동은 [최종 답안 제출 안내](answer-submission.md)를 따릅니다. 자유 서술 설문·개인 입력 원문·자동 VM 행동 관측은 이 계약에 포함하지 않습니다.
 
 ## 내부 화면 인증: Nginx → 백엔드
 
@@ -202,13 +220,16 @@ UI는 `message` 문구 대신 HTTP 상태와 `error.code`로 분기합니다.
 
 | 상태 | 코드 | 의미 |
 | --- | --- | --- |
-| 401 | `AUTH_REQUIRED` | 참가자 쿠키가 없거나 무효·만료 |
+| 401 | `AUTH_REQUIRED`, `SUBMISSION_AUTH_REQUIRED` | 참가자 쿠키 또는 네이티브 제출 권한이 없거나 무효·만료 |
 | 403 | `ORIGIN_FORBIDDEN`, `CSRF_INVALID` | 요청 출처 또는 CSRF 검증 실패 |
 | 403 | `DESKTOP_FORBIDDEN`, `SESSION_FORBIDDEN` | 화면 접근 또는 종료 사용권 소유 검증 실패 |
 | 404 / 405 | `NOT_FOUND` / `METHOD_NOT_ALLOWED` | 경로/메서드 없음. 405는 Allow 헤더 유지 |
 | 409 | `VM_BUSY`, `VM_NOT_READY`, `DESKTOP_NOT_READY` | 점유 중 또는 VM/화면 준비 미완료 |
 | 409 | `IDEMPOTENCY_CONFLICT`, `STALE_REQUEST`, `SESSION_EXPIRED`, `SESSION_NOT_ACTIVE` | 시작·종료 요청 재사용 불가 |
 | 409 | `RESULT_PENDING` | 체험 또는 초기화 진행 중 |
+| 409 | `CONTRACT_NOT_PINNED`, `CONTRACT_VERSION_MISMATCH`, `RESULT_ALREADY_SUBMITTED` | 답안 회차 버전·최종 제출 조건 미충족 |
+| 403 / 404 | `PAIRING_INVALID` / `SESSION_NOT_FOUND` | 연결 코드 사용 불가 또는 본인 결과 조회 대상 없음 |
+| 413 / 429 | `PAYLOAD_TOO_LARGE` / `RATE_LIMITED` | 답안 본문 크기 또는 코드 발급·claim 시도 제한 초과 |
 | 422 | `VALIDATION_ERROR`, `INVALID_SCENARIO`, `IDEMPOTENCY_KEY_REQUIRED` | 본문·시나리오·시작 키 형식 오류 |
 | 500 | `INTERNAL_ERROR` | 상세를 숨긴 서버 오류 |
 | 503 | `DATABASE_NOT_READY`, `DATABASE_UNAVAILABLE` | DB 준비 실패 또는 잠금 등 일시 사용 불가 |
@@ -233,4 +254,4 @@ VMX 경로·스냅샷·명령·준비 확인 URL은 호스트 환경에서 고�
 
 ## 후속 범위
 
-#13에서 게임 단계·선택·설문·점수 저장과 채점 결과를 추가합니다. 현재 수명 관리 요약을 게임 점수 저장 완료로 취급하지 않습니다. 실제 VMware·게스트 앱·Pages/Funnel 환경에서의 입력 제거와 종료·복원 검증, #26 격리 및 보관 기간 확인도 별도로 진행합니다.
+#12의 웹 연결 코드·결과 UI와 #14의 C# claim·전송·제출 후 동결을 연결합니다. 실제 VMware·게스트 앱·Pages/Funnel 환경의 입력 제거·종료·복원·연속 체험 검증, #26 격리 확인은 별도로 진행합니다. 최종 답안 평가는 안내 화면의 명시적 선택에만 근거하며 실제 VM 행동을 자동으로 관측·채점했다고 표시하지 않습니다.
