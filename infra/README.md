@@ -2,8 +2,6 @@
 
 배포 주 담당: @taehyeon-git. VM·스냅샷은 @iamgyun, 에이전트는 @harold820과 협업합니다. #27의 Pages 중계·Windows loopback relay와 #28의 호스트 에이전트 위에 #7 수명 관리와 화면 중계를 연결합니다.
 
-#15 적용은 [운영 배포 절차](../docs/deployment-runbook.md)를 따릅니다. [운영 설정·서비스·Nginx 예시](production/)와 [읽기 전용 공개 경로 검사](pages/smoke.mjs)를 제공하며, 실제 적용 여부는 [배포 기록](../docs/verification/issue-15/deployment-status.md)에 구분합니다.
-
 ## 기본 연결 경로
 
 ```text

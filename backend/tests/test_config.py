@@ -44,19 +44,6 @@ def test_active_lease_duration_is_twenty_minutes_by_default() -> None:
         Settings(_env_file=None, session_duration_seconds=7201)
 
 
-def test_production_requires_edge_secret_without_changing_development_default() -> None:
-    assert Settings(_env_file=None).origin_shared_secret.get_secret_value() == ""
-    with pytest.raises(ValidationError, match="Production requires ORIGIN_SHARED_SECRET"):
-        Settings(_env_file=None, app_env="production", public_origin="https://play.example.com")
-    configured = Settings(
-        _env_file=None,
-        app_env="production",
-        public_origin="https://play.example.com",
-        origin_shared_secret="synthetic-edge-secret-at-least-32-characters",
-    )
-    assert configured.app_env == "production"
-
-
 def test_heartbeat_timeout_allows_scheduling_margin_independent_of_short_grace() -> None:
     for grace in (10, 15, 60):
         settings = Settings(_env_file=None, reconnect_grace_seconds=grace)

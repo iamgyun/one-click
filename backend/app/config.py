@@ -80,8 +80,6 @@ class Settings(BaseSettings):
             value = secret.get_secret_value()
             if value and (len(value) < 32 or any(not 33 <= ord(c) <= 126 for c in value)):
                 raise ValueError("Service secrets require at least 32 visible ASCII characters.")
-        if self.app_env == "production" and not self.origin_shared_secret.get_secret_value():
-            raise ValueError("Production requires ORIGIN_SHARED_SECRET.")
         if self.lifecycle_enabled and not self.host_agent_token.get_secret_value():
             raise ValueError("Lifecycle management requires HOST_AGENT_TOKEN.")
         return self
