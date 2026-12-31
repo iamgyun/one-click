@@ -55,6 +55,8 @@ jobs:
         run: npm ci
       - name: Test VM session and Pages proxy behavior
         run: node --test
+      - name: Test read-only Pages smoke checks
+        run: node --test ../infra/pages/tests/*.test.mjs
       - name: Build
         env:
           VITE_INPUT_RECORDING_ENABLED: ${{ vars.VITE_INPUT_RECORDING_ENABLED }}
@@ -126,9 +128,14 @@ jobs:
           curl --fail --silent --show-error --max-time 30 \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PROJECT_NAME" \
-            | jq -e '.success == true and .result.production_branch == "main"' >/dev/null || {
-              echo "::error::Check the existing Pages project, API token and production branch (main)."
+            | jq -e '.success == true and .result.production_branch == "main" and .result.subdomain == "one-click-lcf.pages.dev"' >/dev/null || {
+              echo "::error::Check Pages authentication, the production branch, and the expected QR project."
               exit 1
             }
           ../infra/pages/node_modules/.bin/wrangler pages deploy dist \
             --project-name="$CLOUDFLARE_PROJECT_NAME" --branch=main --commit-hash="$GITHUB_SHA"
+      - name: Check the existing public QR origin
+        # The pre-upload check binds the selected project to this existing QR
+        # subdomain; project names can differ. Deployment-specific preview URLs cannot
+        # prove that the existing QR route works. No VM lease is acquired here.
+        run: node ../infra/pages/smoke.mjs --origin=https://one-click-lcf.pages.dev
