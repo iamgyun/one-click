@@ -55,7 +55,8 @@ async ({answers, plan, correct, sample, reroll, stop, replay, ending}) => {
         assert(!one('.published') || n===9, 'Premature group chat');
         assert(!one('.arrivals') || n===8, 'Premature sign-in alert');
         if ([1,2,4,5,6,16,17].includes(n)) {
-            assert(all('#actions button').length===1 && text('#actions')===(isEnglish?'Next':'다음단계'), 'Manual guide '+code);
+            const guideAction=n===16?(isEnglish?'Simulatefilelock':'가상잠금실행'):(isEnglish?'Next':'다음단계');
+            assert(all('#actions button').length===1 && text('#actions')===guideAction, 'Manual guide '+code);
         }
         if (n===3 || n===17) assert(text('.wry').includes(n===3?'keylogger':'ransomware'), 'Filename '+code);
         if (n===8) assert(['22:35','22:38'].every(t=>text('.arrivals').includes(t)), 'Sign-in times');

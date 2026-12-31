@@ -4,6 +4,64 @@ const all=Object.fromEntries(book.scenes.map(s=>[s.id,s]));
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const pad=n=>String(n).padStart(2,'0');
 let scene, historyLog=[], pending, selected=[], soundOn=false, roll=null, spinning=false;
+// These are fixed fictional strings bundled into the player. No desktop file is read or changed.
+const fakeDocuments=[
+ {name:'report.txt',content:book.demo_report},
+ {name:'observations.csv',content:'time,call_count,note\n04:16,2,recorded\n04:17,,no reading\n04:18,3,recorded\n'},
+ {name:'review-notes.txt',content:'ONECLICK fictional review notes\nCheck the missing 04:17 reading against the paper copy.\n'},
+];
+const fakeFiles=(()=>{
+ const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true});
+ const files=fakeDocuments.map(file=>({name:file.name,original:encoder.encode(file.content),bytes:null}));
+ let phase='ready';
+ function reset(){for(const file of files)file.bytes=file.original.slice();phase='ready'}
+ function lock(){
+  if(phase==='locked')return;
+  for(const file of files)for(let i=0;i<file.bytes.length;i++)file.bytes[i]^=0xFF;
+  phase='locked';
+ }
+ function restore(next='restored'){
+  if(phase==='locked')for(const file of files)for(let i=0;i<file.bytes.length;i++)file.bytes[i]^=0xFF;
+  if(files.some(file=>file.bytes.length!==file.original.length||file.bytes.some((byte,i)=>byte!==file.original[i])))throw Error('Fictional file restore mismatch');
+  phase=next;
+ }
+ function find(name){return files.find(file=>file.name===name)}
+ reset();
+ return {reset,lock,restore,phase:()=>phase,
+  read:name=>{const file=find(name);return file&&phase!=='locked'?decoder.decode(file.bytes):null},
+  preview:name=>{const file=find(name);return file?Array.from(file.bytes.slice(0,32),byte=>byte.toString(16).padStart(2,'0').toUpperCase()).join(' '):''},
+  bytes:name=>{const file=find(name);return file?file.bytes.slice():null},
+ };
+})();
+function syncFakeFiles(id){
+ fakeFiles.reset();
+ for(const record of historyLog){
+  if(record.id==='16')fakeFiles.lock();
+  if(record.id==='20')fakeFiles.restore('unverified');
+  if(record.id==='26')fakeFiles.restore('restored');
+ }
+ if(id==='20')fakeFiles.restore('unverified');
+ if(Number(id)>=27)fakeFiles.restore('restored');
+}
+function openFakeFile(name){
+ const file=fakeDocuments.find(item=>item.name===name);
+ if(!file)return;
+ const locked=fakeFiles.phase()==='locked';
+ popup(file.name,locked
+  ?`<p>${t('가상 파일이 잠겨 내용을 읽을 수 없습니다. 아래는 전체 내용을 메모리에서 XOR 255로 바꾼 뒤 앞부분만 보여 주는 연출입니다.','This fictional file is locked. All bytes were transformed in memory with XOR 255; only a preview is shown.')}</p><pre class="mockPreview">${fakeFiles.preview(name)}</pre>`
+  :`<p>${t('체험 앱에 내장된 가상 문서입니다. 실제 파일은 열지 않습니다.','This fictional document is bundled in the player. No disk file is opened.')}</p><pre class="mockPreview">${esc(fakeFiles.read(name))}</pre>`);
+}
+function fakeFileList(id){
+ const phase=fakeFiles.phase(),locked=phase==='locked';
+ const status=phase==='ready'?t('읽기 가능','Readable'):locked?t('잠김 · XOR 255 연출','Locked · XOR 255 simulation'):phase==='unverified'?t('잠금 해제 · 검증 전','Unlocked · Unverified'):t('복구본 확인','Recovered copy');
+ const warnings=Number(id)<26?[]:[
+   [hit('22'),t('연결 분리 완료','Connections isolated'),t('연결 분리 확인 필요','Check isolation')],
+   [hit('23'),t('발생 시각 기록 완료','Incident time recorded'),t('신고 기록 보완 필요','Complete incident notes')],
+   [hit('25'),t('분리 백업 확인','Offline backup checked'),t('백업 출처 재확인 필요','Recheck backup source')],
+   ...(id==='26'?[]:[[hit('26'),t('표 7 대조 완료','Table 7 verified'),t('표 7 추가 대조 필요','Verify Table 7')]]),
+ ];
+ return `<details class="mockDesktop" data-file-state="${phase}"><summary class="mockBar" title="${status}"><span>${t('가상 문서 3개','3 fictional files')}</span><b>${phase==='ready'?t('읽기 가능','Readable'):locked?t('잠김','Locked'):phase==='unverified'?t('검증 전','Unverified'):t('복구됨','Restored')}</b></summary><div class="mockFiles">${fakeDocuments.map(file=>`<button type="button" class="mockFile" onclick="openFakeFile('${file.name}')"><span>${esc(file.name)}</span><small>${locked?t('잠김','Locked'):t('열기','Open')}</small></button>`).join('')}</div>${locked?`<code class="mockBytes">${fakeFiles.preview('report.txt')}</code>`:''}</details>${warnings.length?`<div class="mockChecks">${warnings.map(([ok,yes,no])=>`<span data-ok="${ok}">${ok?yes:no}</span>`).join('')}</div>`:''}<small>${t('앱 안의 가짜 데이터만 변합니다. 실제 문서와 Windows 배경은 바뀌지 않습니다.','Only fictional in-app data changes. No real file or Windows wallpaper changes.')}</small>`;
+}
 // All choices, score and branching state stay in the original language.
 let english=false;
 const t=(ko,en)=>english?en:ko;
@@ -50,7 +108,7 @@ const soundButton=()=>`<button class="sound" aria-pressed="${soundOn}" onclick="
 const soundTrace = [4,8,15,7,19,30,11,6,15,42,23,10,18,8,4].map((height,i) => `<i style="height:${height}px;--beat:${i*65}ms"></i>`).join('');
 function poster(){
   if(spinning||submission.locked())return;
-  modal.close();bg.className='';document.body.className='';scene=null;historyLog=[];pending=null;roll=null;
+  modal.close();bg.className='';document.body.className='';scene=null;historyLog=[];pending=null;roll=null;fakeFiles.reset();
   main.innerHTML=`<div id="poster"><img src="__POSTER__" alt="ONECLICK. One click can change everything."><div class="episode"><div aria-hidden="true">${soundTrace}</div><span>${tx(book.subtitle)}</span><div aria-hidden="true">${soundTrace}</div></div><button id="start" class="primary" onclick="playStart()">GAME START</button><div class="settings">${langButton()}${soundButton()}</div><p>${tx('실제 아이디와 비밀번호는 입력하지 마세요.')}</p></div>`;
   scrollTo(0,0);
 }
@@ -65,7 +123,7 @@ function howTo(){
  <div class="howNav"><span class="brand">ONE<b>CLICK</b></span>${langButton()}${soundButton()}</div>
  <div class="howMain"><div class="howKicker">${t('체험 안내','GUIDE')} <i></i> ${t('약 8~12분','8–12 MIN')}</div>
  <h1>${t('플레이 방법','How to play')}</h1><ol>
- ${block('01',t('407호 재하와 408호 서윤을 도와주세요','Help Jaeha in 407 and Seoyun in 408'),t('오른쪽 위 안내를 따라 바탕화면에서 파일을 열어 보세요.','Follow the guide in the upper right to open the file on the desktop.'))}
+ ${block('01',t('407호 재하와 408호 서윤을 도와주세요','Help Jaeha in 407 and Seoyun in 408'),t('가상 문서 목록에서 원고를 열고 장면별 안내를 따라가세요.','Open the fictional paper in the file list and follow each scene.'))}
  ${block('02',t('활동을 마치면 안내 창으로 돌아오세요','Return to the guide after each task'),t('작업 표시줄의 편지 아이콘을 누르고 ‘다음 단계’로 넘어가세요.','Select the envelope on the taskbar, then choose Next.'))}
  ${block('03',t('퀴즈 10문제, 한 문제당 10점','10 questions, 10 points each'),t('점수는 화면 위에 보여요. ‘이전’으로 돌아가면 그때부터 다시 채점해요.','See your score at the top. Going Back resets answers from that point.'))}
  </ol><p class="howSafe"><span aria-hidden="true">!</span>${t('실제 아이디, 비밀번호, 개인정보는 입력하지 마세요.','Never use real IDs, passwords or personal details.')}</p>
@@ -141,17 +199,20 @@ function panel(s){
  if(id==='34')return '<aside class="panel memento"><div class="picture">__VIGNETTE__</div><div>'+t('아아 두 잔. 얼음 많이.','Two iced Americanos. Extra ice.')+'</div></aside>';
  if(s.mode==='guide'){
    const everyday=['04','05','06'].includes(id);
-   const caption=everyday?t('VM 바탕화면','VM desktop'):t('VM 바탕화면　 /　','VM desktop　 /　')+tx(s.task);
+   const inApp=['01','16','17'].includes(id);
+   const caption=inApp?t('가상 바탕화면　 /　','Simulated desktop　 /　')+tx(s.task):everyday?t('VM 바탕화면','VM desktop'):t('VM 바탕화면　 /　','VM desktop　 /　')+tx(s.task);
    const cue=s.cue?'<p>'+tx(s.cue)+'</p>':'';
-   const go=everyday?t('실제 계정 정보와 개인정보는 입력하지 마세요.','Never enter real account details or personal data.'):t('체험 후 이 창에서 ‘다음 단계’를 눌러 주세요.','When you’re done, return here and select Next.');
+   const go=id==='16'?t('가상 문서를 확인한 뒤 ‘가상 잠금 실행’을 눌러 주세요.','Inspect the fictional files, then select Simulate file lock.'):inApp?t('가상 화면을 확인한 뒤 ‘다음 단계’를 눌러 주세요.','Inspect the simulated screen, then select Next.'):everyday?t('실제 계정 정보와 개인정보는 입력하지 마세요.','Never enter real account details or personal data.'):t('체험 후 이 창에서 ‘다음 단계’를 눌러 주세요.','When you’re done, return here and select Next.');
    const name=id==='06'?t('메모장 · 새 메모','New note'):tx(s.item);
-   return box(caption,'<div class="guideName">'+name+'</div>'+cue+'<small>'+go+'</small>');
+   const files=['01','16','17'].includes(id)?fakeFileList(id):'';
+   return box(caption,'<div class="guideName">'+name+'</div>'+cue+files+'<small>'+go+'</small>');
  }
+ if(['25','26'].includes(id))return box(t('가상 파일 상태','Fictional file status'),fakeFileList(id));
  switch(s.mode){
  case 'unsaved':return lists(t('재하의 메모장　 /　극 중 장면','Jaeha’s Notepad　 /　Story'),t('저장하시겠습니까?','Save this document?'),'<small>'+t('새 문서　 /　0자 남음','New document　 /　0 characters')+'</small>');
- case 'clear':return box(t('논문 복원본　 /　표 7','Restored paper　 /　Table 7'),graph()+'<p>'+t('열기 완료　 ✓','File opened　 ✓')+'</p><small>'+t('04:17　측정값 없음','04:17　No reading')+'</small>');
+ case 'clear':return box(t('논문 복원본　 /　표 7','Restored paper　 /　Table 7'),graph()+'<p>'+t('열기 완료　 ✓','File opened　 ✓')+'</p><small>'+t('04:17　측정값 없음','04:17　No reading')+'</small>'+fakeFileList(id));
  case 'final':return lists(t('23:57　 /　학회 접수 현황','23:57　 /　Submission status'),situation().open?t('원고 대조　미완료','Proof check　Pending'):t('원고 대조　완료','Proof check　Complete'),t('수신 확인　','Replies　')+situation().receipt,hit('23')?t('경고 화면　기록 완료','Warning　Documented'):t('경고 화면　추가 확인 필요','Warning　Follow-up needed'));
- case 'lock':return box(t('408호　 /　극 중 경고','Room 408　 /　Story'),'<p><b class="big">'+t('논문','Paper')+'</b>'+t('잠김','Locked')+'</p>');
+ case 'lock':return box(t('408호　 /　극 중 경고','Room 408　 /　Story'),'<p><b class="big">'+t('논문','Paper')+'</b>'+t('잠김','Locked')+'</p>'+fakeFileList(id));
  case 'spin':return `<aside class="panel spinPanel">${notice(s)}<div class="odds"><div class="wheel" aria-hidden="true"><div class="disc"></div></div><div class="legend"><h3>${t('돌림판　 /　가상 결과','Wheel　 /　Fictional outcomes')}</h3><p class="win"><b>4%</b>${t('논문 잠금 해제','Paper unlocked')}</p><p class="bad"><b>96%</b>${t('돈만 잃음','Money lost')}</p><p class="oddsExplanation">${t('조사의 나머지 96%는 부분 복구입니다. 이 게임에서는 ‘돈만 잃음’으로 연출합니다.','The other 96% in the survey recovered only part of their data. This game portrays them as “Money lost”.')}</p></div></div></aside>`;
  case 'receipt':return `<aside class="panel receipt ${id==='20'?'success':''}"><span class="big">${id==='20'?'4%':'96%'}</span><div><h3>${t('가상 결과','Simulation')}　/　−₩3,000,000</h3><strong>${id==='20'?t('해커가 논문의 잠금을 풀어 줬습니다.','The attacker unlocked your paper.'):t('돈만 잃고 논문은 여전히 잠겨 있습니다.','Your money is gone. The paper is still locked.')}</strong></div></aside>`;
  case 'case':return lists(t('보안팀　 /　기기 안내','Security　 /　Lab PCs'),t('407호　·　격리 중','Room 407　·　Isolated'),t('408호　·　격리 중','Room 408　·　Isolated'));
@@ -172,11 +233,12 @@ window.addEventListener('scroll',updateMore,{passive:true});
 window.addEventListener('resize',updateMore);
 function show(id,refresh=false){
  if(submission.locked())return;
+ if(!refresh)syncFakeFiles(id);
  scene=all[id];
  if(!refresh){selected=[];pending=null;if(id==='19')roll=null}
  const s=scene;
  const art=s.art||(['01'].includes(id)||s.chapter===0||s.chapter===2||s.chapter===3||s.chapter===5?'night':'alert');
- bg.className=art;document.body.className=art==='alert'?'danger':art==='dawn'?'morning':'';
+ bg.className=art;document.body.className=(art==='alert'?'danger':art==='dawn'?'morning':'')+(fakeFiles.phase()==='locked'?' simLocked':'');
  const lines=s.lines.map(([v,t])=>`<div class="row ${t.includes('실제 아이디와 비밀번호는')?'safetyLine':t.includes('정직하게')?'wry':t.startsWith('[윤재하]')?'published':t.startsWith('[가상 학회 알림]')?'alertLine':id==='07'&&t.includes('스무 분 먼저')?'draftLine':''}"><span class="voice ${v==='나'?'me':v==='미상'?'warn':v==='서윤'?'you':''}">${tx(v)}</span><span>${tx(t)}</span></div>`).join('');
  const ch=book.chapters[s.chapter];
  const room=Number(id)<=10?t('407호 · 재하','407 · Jaeha'):Number(id)<=15?t('재하 · 보안팀','Jaeha · Security'):Number(id)<=23?t('408호 · 서윤','408 · Seoyun'):Number(id)<=27?t('보안팀','Security'):id==='34'?t('옥상','Rooftop'):t('두 사람','Together');

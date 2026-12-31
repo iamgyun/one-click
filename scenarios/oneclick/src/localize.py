@@ -30,10 +30,31 @@ SOURCES = {
         'In a survey of 1,263 security professionals in seven countries, 80% of the organizations that paid a ransom reported another attack. The link opens the 2021 release. A separate infographic, “Ransomware: The True Cost to Business 2024”, reported that 78% of paying organizations were breached again, most within 12 months.')
 }
 
+SIMULATED_FILES = {
+ '오른쪽 가상 문서 목록에서 report.txt를 열어 논문을 확인하세요. 실제 파일은 열지 않습니다.':
+  'Open report.txt in the fictional file list on the right. No real file is opened.',
+ '가상 report.txt 원본 확인하기': 'Check the original fictional report.txt',
+ '전화 오기 직전에 네가 보낸 교정본을 열었어. 재하야, 이 파일을 눌러도 괜찮은 걸까?':
+  'I opened the proof you sent just before the call. Jaeha, is it safe to click this file?',
+ '지금부터 408호 서윤의 시점입니다. 오른쪽 가상 문서 목록에서 원고를 확인하세요.':
+  'You are now in Seoyun’s room 408. Check the paper in the fictional file list.',
+ '‘가상 잠금 실행’을 누르면 앱 안에서만 파일 잠금과 검은 화면이 연출됩니다. 실제 문서와 바탕화면은 그대로입니다.':
+  'Select Simulate file lock to show locked files and a black screen inside the player only. Real files and wallpaper stay unchanged.',
+ '가상 잠금 실행': 'Simulate file lock',
+ '가상 문서 목록': 'Fictional files',
+ '아래 버튼으로 가상 잠금 연출 시작하기': 'Use the button below to simulate file locking',
+ '가상 report.txt를 다시 여세요. 아까 본 원고 대신 잠금 안내와 XOR 255 미리보기가 보이나요?':
+  'Open fictional report.txt again. Do you see the lock notice and XOR 255 preview instead of the paper?',
+ '이 검은 화면은 체험 앱의 연출입니다. 실제 Windows 배경이나 파일은 바뀌지 않습니다.':
+  'This black screen is part of the player. No Windows wallpaper or disk file is changed.',
+ '잠긴 가상 report.txt 열어 보기': 'Open the locked fictional report.txt',
+}
+
 def translations(book):
     en = {}
     for path in ('en01.json','en22.json','en40.json','en-notices.json'):
         en.update(json.loads((BASE/path).read_text('utf-8-sig')))
+    en.update(SIMULATED_FILES)
     for source in book['sources']:
         en[source['title']], en[source['body']] = SOURCES[source['id']]
     required = [c['title'] for c in book['chapters']]

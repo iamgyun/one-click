@@ -9,6 +9,7 @@ root=base.parent
 runpy.run_path(str(base/'story.py'),run_name='__main__')
 book=json.loads((root/'build'/'oneclick'/'story.json').read_text('utf8'))
 book['en']=translations(book)
+book['demo_report']=(root/'release'/'props'/'report.txt').read_text('utf8')
 out=root/'release'
 out.mkdir(parents=True,exist_ok=True)
 page=(base/'player.html').read_text('utf8')

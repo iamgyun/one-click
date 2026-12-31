@@ -27,14 +27,14 @@ GitHub에서는 EXE 또는 HTML 파일을 연 뒤 **Download raw file**로 내�
 - 기본 안내 화면은 서버 없이 실행됩니다. 출처 원문 열기와 웹 검색에는 인터넷이 필요합니다. 장면 05에서는 인터넷이 없을 때 검색을 건너뛰고 다음 단계로 진행할 수 있습니다.
 - EXE는 서명되지 않은 실행 파일입니다. WebView2를 사용할 수 없으면 실행 오류 안내에 따라 `gamestart.html`을 브라우저에서 엽니다.
 
-교육용 VM 바탕화면에 아래 안내 도구와 논문 소품을 놓고 시작 상태를 스냅샷으로 준비합니다. 장면에서 사용하는 입력 유출·파일 잠금 체험 파일은 운영자가 별도로 준비합니다.
+교육용 VM을 쓰는 행사라면 안내 도구를 시작 상태에 놓습니다. 입력 유출 활동의 준비물은 운영자가 별도로 마련합니다. 파일 잠금 활동은 안내 도구 안에서 실행되므로 별도 실행 파일이 필요하지 않습니다.
 
 ```text
 gamestart.exe
 report.txt       ← release/props/report.txt
 ```
 
-이 폴더에 포함된 체험 소품은 `report.txt` 한 개입니다. 첫 장면에서 원고를 확인하고 17에서 같은 파일을 다시 엽니다. 27에서 두 사람이 확인하는 표 7의 04:17~04:18은 ‘측정값 없음’으로 표시됩니다. 실제 개인 문서·계정 정보 대신 제공된 논문 소품과 가상 문자열을 사용합니다. 안내 도구는 별도 체험 파일을 실행하거나 완료 상태를 감시하지 않습니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
+`report.txt` 원고 내용은 안내 도구에도 내장되어 있습니다. 01에서 가상 문서 목록을 열어 읽고, 16의 `가상 잠금 실행`을 누르면 앱 안의 원고와 가상 문서 두 개가 메모리에서 XOR 255로 잠깁니다. 17에서 잠금 미리보기와 검은 **앱 배경**을 확인할 수 있습니다. 20의 가상 지불 성공은 검증 전 잠금 해제, 27의 백업 분기는 복원본으로 표시합니다. 실제 `report.txt`와 Windows 바탕화면은 변경하지 않습니다. 27에서 확인하는 표 7의 04:17~04:18은 ‘측정값 없음’입니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
 
 ## 웹 회차 연결과 답안 제출 (EXE 전용)
 
@@ -84,7 +84,7 @@ flowchart TD
     I --> J["예방·대응 수칙"]
 ```
 
-- 파일·메모장·브라우저 활동은 참가자가 직접 수행하고 `다음 단계`를 누릅니다. 안내 도구가 실제 VM 활동의 완료 여부를 자동 판정하지 않습니다.
+- 메모장·브라우저 활동은 참가자가 직접 수행하고 `다음 단계`를 누릅니다. 16에서는 앱 안의 `가상 잠금 실행` 버튼으로 파일 잠금 연출을 시작합니다. 안내 도구가 실제 VM 활동의 완료 여부를 자동 판정하지 않습니다.
 - 퀴즈는 각 0점 또는 10점이며, 선택 직후 상단 점수와 진행 표시가 바뀝니다. 결과표에서 선택 내역과 대응 설명을 다시 볼 수 있습니다.
 - 결말은 제출 여부와 특정 대응 선택의 조합으로 결정됩니다.
 - 결과표의 `예방·대응 수칙 보기`에서 키로거와 랜섬웨어의 예방법, 의심될 때의 행동과 국내 상담 번호를 확인합니다. `← 결과표`는 점수와 선택 내역을 유지합니다. `처음 화면으로`는 회차를 초기화합니다.
@@ -109,7 +109,7 @@ flowchart TD
 | --- | --- |
 | ![한국어 복습 화면](docs/screenshots/06-safety-ko.png) | ![영어 복습 화면](docs/screenshots/07-safety-en.png) |
 
-작은 창에서의 [한국어](docs/screenshots/04-compact-ko.png)와 [영어](docs/screenshots/05-compact-en.png) 활동 안내도 확인할 수 있습니다. 16에서 최소화하는 창은 별도의 모의 체험 창입니다.
+작은 창 [한국어](docs/screenshots/04-compact-ko.png)와 [영어](docs/screenshots/05-compact-en.png) 그림은 이전 배포 화면의 기록입니다. 현재 16–17의 파일 잠금은 앱 안에서만 진행합니다.
 
 ## 소스와 빌드
 
@@ -142,7 +142,7 @@ Python과 Google Chrome을 설치한 뒤 별도의 가상 환경에서 실행합
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-foreach ($name in @('test_story','test_compact','test_languages','test_spinner','test_backup','test_review','test_safety','test_submission')) {
+foreach ($name in @('test_story','test_compact','test_languages','test_spinner','test_backup','test_review','test_safety','test_submission','test_file_sim')) {
     & .\.venv\Scripts\python.exe -B -X utf8 "src/$name.py"
     if ($LASTEXITCODE -ne 0) { throw "$name failed" }
 }

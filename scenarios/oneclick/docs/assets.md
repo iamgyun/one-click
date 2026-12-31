@@ -3,7 +3,7 @@
 ## 시나리오와 화면 자료
 
 - 이야기·대사·가상 논문·안내 화면·앱 아이콘은 이 ONECLICK 체험을 위해 제작한 자료다.
-- 포함된 체험 소품은 윤재하와 한서윤의 가상 논문 [`release/props/report.txt`](../release/props/report.txt)다. 원본 파일을 그대로 VM에 복사한다. 입력 유출·파일 잠금 체험 파일은 운영자가 별도로 준비한다.
+- 포함된 체험 소품은 윤재하와 한서윤의 가상 논문 [`release/props/report.txt`](../release/props/report.txt)다. 원문은 앱에도 내장되며 파일 잠금은 가상 문서로만 연출한다. 입력 유출 활동의 준비물은 운영자가 별도로 마련한다.
 - `src/art/poster.png`는 사용자가 프로젝트 제작 과정에 제공한 ONECLICK 포스터다.
 - `src/art/night.png`, `alert.png`, `dawn.png`는 프로젝트 제작 과정에서 생성한 배경 일러스트다. 제작 프롬프트는 같은 폴더의 `ART.md`, `ALERT.md`, `DAWN.md`에 있다.
 - `src/capsule-art.svg`와 `src/art/OneClick.ico`는 프로젝트 내 제작 자료다.
