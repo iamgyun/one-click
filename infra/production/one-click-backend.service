@@ -1,0 +1,29 @@
+[Unit]
+Description=One Click participant API and single VM lifecycle
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# Adapt these paths/account to the existing backend host before installation.
+User=oneclick
+Group=oneclick
+WorkingDirectory=/srv/one-click/backend
+# Settings reads backend/.env. The same file is used by migrations and preflight.
+ExecStartPre=/srv/one-click/backend/.venv/bin/python -m app.deploy_check
+ExecStart=/srv/one-click/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+KillSignal=SIGTERM
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
