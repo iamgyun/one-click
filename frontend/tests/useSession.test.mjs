@@ -569,3 +569,204 @@ test('a slow result neither blocks session polls nor replaces the next session',
   assert.equal(app.state.phase, 'active');
   assert.equal(app.state.leaseId, 'first');
 });
+
+const game = {
+  session_id: '11111111-1111-4111-8111-111111111111',
+  lease_id: '22222222-2222-4222-8222-222222222222',
+  contract_version: 'incident-response.v1',
+};
+const answersPath = `/api/session/answers?session_id=${game.session_id}`;
+const pairingPath = '/api/session/answer-pairings';
+const pairing = {
+  ...game, pairing_code: '7K2MX9Q4RC6D', pairing_expires_at: new Date(start + 42000).toISOString(),
+};
+
+function gameRoutes() {
+  return {
+    '/api/availability': active,
+    '/api/session/current': () => ({
+      session: { ...currentSession(300).session, ...game },
+      server_time: new Date(Date.now() + 37000).toISOString(),
+    }),
+    [answersPath]: { submission: null },
+  };
+}
+
+test('pairing requires a manual request, ignores duplicate clicks and expires on server time', async t => {
+  const routes = gameRoutes();
+  const issue = t.mock.fn(() => Response.json(pairing, { status: 201 }));
+  routes[pairingPath] = issue;
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  assert.equal(app.state.pairing.status, 'not_submitted');
+  assert.equal(issue.mock.callCount(), 0);
+  await act(async () => {
+    app.state.pairing.issue();
+    app.state.pairing.issue();
+  });
+  assert.equal(issue.mock.callCount(), 1);
+  assert.equal(app.state.pairing.code, pairing.pairing_code);
+  assert.equal(app.state.pairing.seconds, 5);
+  await app.tick(4000);
+  assert.equal(app.state.pairing.seconds, 1);
+  await app.tick(1000);
+  assert.equal(app.state.pairing.code, null);
+  assert.equal(issue.mock.callCount(), 1);
+  routes[pairingPath] = () => Response.json({
+    ...pairing, pairing_code: '123456789ABC', pairing_expires_at: new Date(start + 92000).toISOString(),
+  }, { status: 201 });
+  await act(async () => app.state.pairing.issue());
+  assert.equal(app.state.pairing.code, '123456789ABC');
+  assert.equal(app.state.pairing.seconds, 50);
+});
+
+test('answer outages are not empty submissions and confirmed submissions stop polling without ending the VM', async t => {
+  const routes = gameRoutes();
+  const lookup = t.mock.fn(() => new Response(null, { status: 503 }));
+  routes[answersPath] = lookup;
+  const app = await mountSession(t, routes);
+  assert.equal(lookup.mock.callCount(), 0);
+  await app.confirm();
+  assert.equal(app.state.pairing.status, 'unavailable');
+  assert.equal(app.state.desktopAllowed, true);
+  lookup.mock.mockImplementation(() => ({ submission: null }));
+  await app.tick(4000);
+  assert.equal(app.state.pairing.status, 'not_submitted');
+  lookup.mock.mockImplementation(() => ({ submission: { ...game, status: 'submitted' } }));
+  await app.tick(4000);
+  assert.equal(app.state.pairing.status, 'submitted');
+  await app.tick(8000);
+  assert.equal(lookup.mock.callCount(), 3);
+  assert.equal(app.state.desktopAllowed, true);
+});
+
+for (const change of ['tab replacement', 'lease change', 'session end', 'confirmed submission']) {
+  test(`a delayed pairing response cannot restore a code after ${change}`, async t => {
+    const routes = gameRoutes();
+    const pending = deferred();
+    routes[pairingPath] = () => pending.promise;
+    const app = await mountSession(t, routes);
+    await app.confirm();
+    await act(async () => { app.state.pairing.issue(); });
+    assert.equal(app.state.pairing.issuing, true);
+    if (change === 'tab replacement') {
+      await act(async () => app.state.onDesktopReplaced(game.lease_id));
+      await app.connect();
+    } else if (change === 'confirmed submission') {
+      routes[answersPath] = { submission: { ...game, status: 'submitted' } };
+      await app.tick(4000);
+      assert.equal(app.state.pairing.status, 'submitted');
+    } else if (change === 'lease change') {
+      const current = routes['/api/session/current']();
+      current.session.lease_id = '33333333-3333-4333-8333-333333333333';
+      current.session.session_id = '44444444-4444-4444-8444-444444444444';
+      routes['/api/session/current'] = current;
+      routes[`/api/session/answers?session_id=${current.session.session_id}`] = { submission: null };
+      await app.tick(4000);
+      await app.confirm();
+    } else {
+      routes['/api/session/end'] = () => {
+        routes['/api/availability'] = ready;
+        routes['/api/session/current'] = { session: null };
+        return new Response(null, { status: 204 });
+      };
+      routes['/api/session/result'] = {
+        result: { ...game, status: 'interrupted', answer_status: 'not_submitted', game_result: null },
+      };
+      await app.end();
+      assert.equal(app.state.resultSubmission, 'not_submitted');
+    }
+    await act(async () => pending.resolve(Response.json(pairing, { status: 201 })));
+    assert.equal(app.state.pairing.code, null);
+    assert.equal(app.state.pairing.issuing, false);
+  });
+}
+
+test('manual end preserves a confirmed submission even when VM restoration fails', async t => {
+  const routes = gameRoutes();
+  const submission = { ...game, status: 'submitted' };
+  routes[answersPath] = { submission };
+  routes['/api/session/end'] = () => {
+    routes['/api/availability'] = { state: 'RESETTING', available: false };
+    routes['/api/session/current'] = { session: null };
+    return new Response(null, { status: 204 });
+  };
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  assert.equal(app.state.pairing.status, 'submitted');
+  await app.end();
+  assert.equal(app.state.phase, 'resetting');
+  routes['/api/availability'] = { state: 'ERROR', available: false };
+  routes['/api/session/result'] = {
+    result: { ...game, status: 'reset_failed', answer_status: 'submitted', game_result: submission },
+  };
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'resultResetFailed');
+  assert.equal(app.state.resultSubmission, 'submitted');
+  assert.equal(app.state.canBegin, false);
+});
+
+test('a submission conflict rechecks the receipt and supersedes an older empty lookup', async t => {
+  const routes = gameRoutes();
+  const stale = deferred();
+  const latest = deferred();
+  const issue = t.mock.fn(() => Response.json({ error: { code: 'RESULT_ALREADY_SUBMITTED' } }, { status: 409 }));
+  routes[pairingPath] = issue;
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  routes[answersPath] = () => stale.promise;
+  await app.tick(4000);
+  routes[answersPath] = () => latest.promise;
+  await act(async () => app.state.pairing.issue());
+  await act(async () => stale.resolve({ submission: null }));
+  assert.equal(app.state.pairing.status, 'checking');
+  await act(async () => app.state.pairing.issue());
+  assert.equal(issue.mock.callCount(), 1);
+  await act(async () => latest.resolve({ submission: { ...game, status: 'submitted' } }));
+  assert.equal(app.state.pairing.status, 'submitted');
+});
+
+test('an expired session can confirm its own answers when another participant already has the VM', async t => {
+  const routes = gameRoutes();
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  routes['/api/session/current'] = { session: null };
+  routes['/api/availability'] = { state: 'RESETTING', available: false };
+  await app.tick(4000);
+  const result = {
+    ...game, status: 'completed', reason: 'SESSION_EXPIRED', answer_status: 'submitted',
+    game_result: { ...game, status: 'submitted' },
+  };
+  routes['/api/session/result'] = { result };
+  routes['/api/availability'] = active;
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'busy');
+  assert.equal(app.state.canBegin, false);
+  assert.equal(app.state.resultSubmission, 'submitted');
+  assert.equal(app.state.resultReason, 'SESSION_EXPIRED');
+  const other = { ...game, lease_id: 'other' };
+  routes['/api/session/result'] = {
+    result: { ...result, ...other, game_result: { ...other, status: 'submitted' } },
+  };
+  await app.tick(4000);
+  assert.equal(app.state.resultSubmission, null);
+});
+
+test('lost issuance clears the old code, rate limiting does not retry or cancel a valid one', async t => {
+  const routes = gameRoutes();
+  routes[pairingPath] = pairing;
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  await act(async () => app.state.pairing.issue());
+  routes[pairingPath] = () => Response.json({ error: { code: 'RATE_LIMITED' } }, { status: 429 });
+  await act(async () => app.state.pairing.issue());
+  assert.equal(app.state.pairing.error, 'rateLimited');
+  assert.equal(app.state.pairing.code, pairing.pairing_code);
+  const failed = t.mock.fn(() => { throw new TypeError('Lost response'); });
+  routes[pairingPath] = failed;
+  await act(async () => app.state.pairing.issue());
+  assert.equal(app.state.pairing.error, 'issueFailed');
+  assert.equal(app.state.pairing.code, null);
+  await app.tick(8000);
+  assert.equal(failed.mock.callCount(), 1);
+});

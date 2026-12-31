@@ -71,3 +71,69 @@ export async function fetchResult() {
     throw error;
   }
 }
+
+export const ANSWER_CONTRACT = 'incident-response.v1';
+
+function validId(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function requireAnswerSession({ sessionId, leaseId, contractVersion }) {
+  if (!validId(sessionId) || !validId(leaseId) || contractVersion !== ANSWER_CONTRACT) {
+    throw new Error('Invalid answer session');
+  }
+}
+
+function sameAnswerSession(data, sessionId, leaseId) {
+  return data?.session_id === sessionId && data.lease_id === leaseId &&
+    data.contract_version === ANSWER_CONTRACT;
+}
+
+function validExpiry(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(value)) return false;
+  const time = Date.parse(value);
+  // Date.parse normalizes some invalid calendar dates, such as February 30.
+  return Number.isFinite(time) && new Date(time).toISOString().startsWith(value.slice(0, 19));
+}
+
+export async function issueAnswerCode(session) {
+  requireAnswerSession(session);
+  const { sessionId, leaseId, contractVersion, csrfToken } = session;
+  if (!csrfToken) throw new Error('Missing CSRF token');
+  const data = await request('/api/session/answer-pairings', {
+    method: 'POST', csrfToken,
+    body: { session_id: sessionId, lease_id: leaseId, contract_version: contractVersion },
+  });
+  const { pairing_code: code, pairing_expires_at: expiresAt } = data;
+  if (!sameAnswerSession(data, sessionId, leaseId) || !validExpiry(expiresAt) ||
+      typeof code !== 'string' || !/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{12}$/.test(code)) {
+    throw new Error('Invalid pairing response');
+  }
+  return { code, expiresAt };
+}
+
+// Missing or mismatched receipts must never be treated as an explicit non-submission.
+function answerStatus(submission, sessionId, leaseId) {
+  if (submission === null) return 'not_submitted';
+  if (submission?.status === 'submitted' && sameAnswerSession(submission, sessionId, leaseId)) {
+    return 'submitted';
+  }
+  return null;
+}
+
+export async function fetchAnswerStatus(session) {
+  requireAnswerSession(session);
+  const { sessionId, leaseId } = session;
+  const { submission } = await request(`/api/session/answers?session_id=${encodeURIComponent(sessionId)}`);
+  const status = answerStatus(submission, sessionId, leaseId);
+  if (!status) throw new Error('Invalid submission response');
+  return status;
+}
+
+export function resultAnswerStatus(result) {
+  if (!validId(result?.session_id) || !validId(result.lease_id) || result.scoring_pending) return null;
+  const status = answerStatus(result.game_result, result.session_id, result.lease_id);
+  if (!status || result.answer_status !== status) return null;
+  const restored = status === 'submitted' ? 'completed' : 'interrupted';
+  return result.status === restored || result.status === 'reset_failed' ? status : null;
+}
