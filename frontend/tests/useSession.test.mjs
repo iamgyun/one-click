@@ -817,6 +817,80 @@ for (const status of [200, 503]) {
     checkLostSecondStart(t, status));
 }
 
+for (const { error, saved, failedPoll } of [
+  { error: 'network', saved: false },
+  { error: '503', saved: true },
+  { error: '503', saved: true, failedPoll: true },
+]) {
+  const scenario = failedPoll ? 'failed result poll then start 503' : error;
+  test(`a result from another tab cannot confirm a failed start (${scenario})`, async t => {
+    const routes = gameRoutes();
+    const app = await mountSession(t, routes);
+    await app.confirm();
+
+    // This tab saw A active, then missed all of B except its result.
+    routes['/api/availability'] = ready;
+    routes['/api/session/current'] = { session: null };
+    const previous = {
+      result: {
+        ...nextGame, status: saved ? 'completed' : 'interrupted', reason: 'USER_ENDED',
+        answer_status: saved ? 'submitted' : 'not_submitted',
+        game_result: saved ? {
+          ...submission, ...nextGame, score: { account_protection: 40, ransomware_response: 40, total: 80, max: 100 },
+        } : null,
+      },
+    };
+    routes['/api/session/result'] = previous;
+    await app.tick(4000);
+    assert.equal(app.state.phase, 'resultUnavailable');
+    if (failedPoll) {
+      routes['/api/session/result'] = () => new Response(null, { status: 503 });
+      await app.tick(4000);
+      routes['/api/session/result'] = previous;
+    }
+
+    const keys = [];
+    routes['/api/session/start'] = ({ headers }) => {
+      keys.push(headers['Idempotency-Key']);
+      if (keys.length === 2) {
+        // The retry reaches the server, but we miss C's start and preparation.
+        routes['/api/session/current'] = () => { throw new TypeError('Network offline'); };
+        throw new TypeError('202 response lost');
+      }
+      if (error === 'network') throw new TypeError('Request lost');
+      return Response.json({ error: { code: 'DATABASE_UNAVAILABLE' } }, { status: 503 });
+    };
+    await app.confirm();
+    assert.equal(app.state.failure, 'startFailed');
+    await app.tick(4000);
+    assert.equal(app.state.failure, 'startFailed');
+    assert.equal(app.state.phase, 'resultUnavailable');
+    assert.equal(app.state.resultSubmission, null);
+    assert.equal(app.state.resultSummary, null);
+    await app.confirm();
+    assert.equal(keys.length, 2);
+    assert.ok(keys[0]);
+    assert.equal(keys[1], keys[0]);
+    assert.equal(app.state.phase, 'serviceUnavailable');
+
+    routes['/api/session/current'] = { session: null };
+    routes['/api/session/result'] = {
+      result: {
+        ...game, session_id: crypto.randomUUID(), lease_id: crypto.randomUUID(),
+        status: 'interrupted', reason: 'PREPARATION_TIMEOUT', answer_status: 'not_submitted', game_result: null,
+      },
+    };
+    await app.tick(4000);
+    assert.equal(app.state.phase, 'preparationFailed');
+    assert.equal(app.state.failure, null);
+    assert.equal(app.state.resultSubmission, 'not_submitted');
+    assert.equal(app.state.resultSummary, null);
+    await app.confirm();
+    assert.equal(keys.length, 3);
+    assert.notEqual(keys[2], keys[1]);
+  });
+}
+
 test('a submission conflict rechecks the receipt and supersedes an older empty lookup', async t => {
   const routes = gameRoutes();
   const stale = deferred();

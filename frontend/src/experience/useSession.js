@@ -64,6 +64,7 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   const [desktop, setDesktop] = useState(() => ({ leaseId: readVmConnection() }));
   const [lastSessionStatus, setLastSessionStatus] = useState(readRestoringStatus);
   const [lastSession, setLastSession] = useState(() => lastSessionStatus === 'RESETTING' ? { status: 'RESETTING' } : null);
+  const lastResultLeaseId = useRef();
   const startRequest = useRef(null);
   const endRequest = useRef(null);
   const refreshEpoch = useRef(0);
@@ -173,10 +174,13 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   // null means no previous result. undefined means the result is still unknown.
   const resultLeaseId = result === null ? null : result?.lease_id;
   useEffect(() => {
+    // Keep only the last known result ID across a failed poll.
+    if (resultLeaseId !== undefined) lastResultLeaseId.current = resultLeaseId;
     const pending = startRequest.current;
     // A lost start can finish before we ever observe PREPARING or ACTIVE.
-    if (!resultLeaseId || pending?.previousLeaseId === undefined) return;
-    if (pending.previousLeaseId === resultLeaseId) return;
+    if (!pending || !resultLeaseId) return;
+    if (pending.previousLeaseId === undefined && pending.previousResultLeaseId === undefined) return;
+    if (resultLeaseId === pending.previousLeaseId || resultLeaseId === pending.previousResultLeaseId) return;
     // Only the owner's result for a new lease can replace the pre-start reference.
     if (receipt && (!lastSession?.lease_id || lastSession.lease_id === pending.previousLeaseId)) {
       setLastSession(result);
@@ -216,8 +220,9 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
     function send() {
       startRequest.current ??= {
         key: crypto.randomUUID(),
-        // A failed result lookup does not invalidate the lease this tab already observed.
-        previousLeaseId: lastSession?.lease_id ?? resultLeaseId,
+        // Another tab may have finished a lease we never saw in /current.
+        previousLeaseId: lastSession?.lease_id,
+        previousResultLeaseId: lastResultLeaseId.current,
       };
       return request('/api/session/start', {
         method: 'POST', csrfToken, key: startRequest.current.key, body: { scenario: 'incident-response' },
