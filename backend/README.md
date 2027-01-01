@@ -6,6 +6,8 @@ Python 3.14 + FastAPI + SQLite + SQLAlchemy + Alembic을 사용합니다. 의존
 
 #27의 Pages·VNC 릴레이와 #28의 호스트 에이전트 계약을 사용합니다. 실제 VMware 환경의 복원·게스트 준비 URL·참가자 데이터 제거는 별도 현장 검증 대상입니다.
 
+운영 배포는 [#15 절차](../docs/deployment-runbook.md)를 따릅니다. `APP_ENV=production`은 `ORIGIN_SHARED_SECRET`도 필수입니다. 백엔드를 정지한 상태에서 `uv run --locked --no-dev python -m app.deploy_check`로 운영 설정과 기존 DB의 migration head·필수 구조를 확인할 수 있습니다. 이 명령은 API·VM을 시작하지 않고 DB를 변경하지 않으며, 실제 HTTPS/WSS·복원 검증은 별도로 수행합니다.
+
 ## 로컬 실행
 
 Python 3.14와 uv 0.14.0을 준비합니다. uv가 없으면 `python -m pip install uv==0.14.0`으로 설치할 수 있습니다. [공식 설치 안내](https://docs.astral.sh/uv/getting-started/installation/)도 참고하세요.
