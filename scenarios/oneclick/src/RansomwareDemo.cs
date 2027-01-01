@@ -34,6 +34,29 @@ internal static class RansomwareDemoProgram
                 model.Restore();
                 if (model.IsLocked || model.Read("report.txt") != Encoding.UTF8.GetString(report))
                     throw new InvalidOperationException("Restore state failed.");
+                foreach (string name in model.Names)
+                {
+                    byte[] restored = model.Bytes(name);
+                    byte[] plain = model.OriginalBytes(name);
+                    if (restored.Length != plain.Length)
+                        throw new InvalidOperationException("Restored document length changed.");
+                    for (int i = 0; i < plain.Length; i++)
+                        if (restored[i] != plain[i])
+                            throw new InvalidOperationException("Restored document bytes differ.");
+                }
+                Environment.ExitCode = 0;
+                return;
+            }
+            if (args.Length == 1 && args[0] == "--check-layout")
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using (var window = new DemoWindow(new DemoFiles(report)))
+                {
+                    foreach (Size size in new[] { new Size(660, 460), new Size(950, 620) })
+                        if (!window.ButtonsFit(size))
+                            throw new InvalidOperationException("A demo button is clipped.");
+                }
                 Environment.ExitCode = 0;
                 return;
             }
@@ -49,7 +72,7 @@ internal static class RansomwareDemoProgram
         }
         catch (Exception error)
         {
-            if (args.Length == 1 && (args[0] == "--check" || args[0] == "--check-prop"))
+            if (args.Length == 1 && (args[0] == "--check" || args[0] == "--check-prop" || args[0] == "--check-layout"))
                 Environment.ExitCode = 1;
             else
                 MessageBox.Show(error.Message, "ONECLICK 체험 준비 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -161,6 +184,9 @@ internal sealed class DemoWindow : Form
     private readonly Label status = new Label();
     private readonly Button start = new Button();
     private readonly Button restore = new Button();
+    private readonly Button minimize = new Button();
+    private readonly FlowLayoutPanel buttons = new FlowLayoutPanel();
+    private readonly TableLayoutPanel layout = new TableLayoutPanel();
 
     internal DemoWindow(DemoFiles files)
     {
@@ -174,7 +200,6 @@ internal sealed class DemoWindow : Form
         Font = new Font("Segoe UI", 11F);
         FormClosing += delegate { files.Restore(); };
 
-        var layout = new TableLayoutPanel();
         layout.Dock = DockStyle.Fill;
         layout.Padding = new Padding(24);
         layout.ColumnCount = 2;
@@ -220,13 +245,14 @@ internal sealed class DemoWindow : Form
         preview.Font = new Font("Consolas", 11F);
         layout.Controls.Add(preview, 1, 2);
 
-        var buttons = new FlowLayoutPanel();
         buttons.Dock = DockStyle.Fill;
+        buttons.WrapContents = false;
         layout.Controls.Add(buttons, 0, 3);
         layout.SetColumnSpan(buttons, 2);
-        start.Text = "가상 잠금 시작";
-        start.Width = 180;
-        start.Height = 44;
+        start.Text = "가상 잠금 시작\r\nStart fictional lock";
+        start.Font = new Font("Segoe UI", 9F);
+        start.Width = 170;
+        start.Height = 48;
         start.Click += delegate
         {
             files.Lock();
@@ -240,21 +266,44 @@ internal sealed class DemoWindow : Form
         };
         buttons.Controls.Add(start);
 
-        restore.Text = "복구하고 닫기";
-        restore.Width = 180;
-        restore.Height = 44;
+        restore.Text = "복구하고 닫기\r\nRestore and close";
+        restore.Font = new Font("Segoe UI", 9F);
+        restore.Width = 170;
+        restore.Height = 48;
         restore.Enabled = false;
         restore.Click += delegate { Close(); };
         buttons.Controls.Add(restore);
 
-        var minimize = new Button();
-        minimize.Text = "안내 창으로 돌아가기";
-        minimize.Width = 220;
-        minimize.Height = 44;
+        minimize.Text = "안내 창으로 돌아가기\r\nReturn to guide";
+        minimize.Font = new Font("Segoe UI", 9F);
+        minimize.Width = 180;
+        minimize.Height = 48;
         minimize.Click += delegate { WindowState = FormWindowState.Minimized; };
         buttons.Controls.Add(minimize);
 
         names.SelectedIndex = 0;
+    }
+
+    internal bool ButtonsFit(Size size)
+    {
+        Size = size;
+        CreateControl();
+        PerformLayout();
+        layout.PerformLayout();
+        buttons.PerformLayout();
+        Rectangle visible = buttons.ClientRectangle;
+        if (visible.Width < 300 || visible.Height < 48) return false;
+        foreach (Control button in buttons.Controls)
+        {
+            if (button.Width == 0 || button.Height == 0 || !visible.Contains(button.Bounds)) return false;
+            string[] lines = button.Text.Split(new[] { "\r\n" }, StringSplitOptions.None);
+            if (lines.Length * TextRenderer.MeasureText("Hg", button.Font).Height > button.ClientSize.Height - 4)
+                return false;
+            foreach (string line in lines)
+                if (TextRenderer.MeasureText(line, button.Font).Width > button.ClientSize.Width - 8)
+                    return false;
+        }
+        return true;
     }
 
     private void UpdatePreview()

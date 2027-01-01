@@ -20,7 +20,7 @@
 
 게임 안내 EXE의 장면 16~17을 별도 `RansomwareDemo.exe`를 여는 흐름으로 수정했다. 이전 PR의 게임 EXE 내부 가상 파일 잠금 코드는 제거했다. 체험 창은 같은 폴더의 제공된 `report.txt`만 읽기 전용으로 검증하며, 세 가상 문서를 메모리에서 XOR 255로 잠그고 닫을 때 상태를 비운다. 검은 화면은 체험 창에만 적용된다. 파일 쓰기·Windows 배경 변경·네트워크 연결은 구현하지 않았다.
 
-`build-ransomware-demo.ps1`의 비표시 자체 검사에서 세 문서의 전체 바이트 XOR/복원, 제공된 report.txt의 읽기 전용 확인과 테스트 전후 SHA-256 일치를 확인했다. `package-desktop-demo.ps1`로 `gamestart.exe`, `RansomwareDemo.exe`, `report.txt` 세 파일을 로컬 `build/oneclick/desktop-ready`에 모아 다시 확인했다. 게임 HTML을 다시 빌드하고 WebView2 자체 검사를 통과했으며, 브라우저 회귀 검사 8종(`test_story`, `test_languages`, `test_compact`, `test_backup`, `test_spinner`, `test_review`, `test_safety`, `test_submission`)도 통과했다. 체험 창의 실제 화면 조작과 행사 VM 배치는 아직 검증하지 않았다.
+`build-ransomware-demo.ps1`의 비표시 자체 검사에서 세 문서 각각의 전체 바이트 XOR와 복원 후 원본 바이트 일치, 제공된 report.txt의 읽기 전용 확인과 테스트 전후 SHA-256 일치를 확인했다. 창 배치 검사에서는 660×460 최소 크기와 950×620 기본 크기에서 한영 병기 버튼 세 개가 모두 버튼 영역 안에 들어오는지 확인했다. `package-desktop-demo.ps1`로 `gamestart.exe`, `RansomwareDemo.exe`, `report.txt` 세 파일을 로컬 `build/oneclick/desktop-ready`에 모아 다시 확인했다. 게임 HTML을 다시 빌드하고 WebView2 자체 검사를 통과했으며, 브라우저 회귀 검사 8종(`test_story`, `test_languages`, `test_compact`, `test_backup`, `test_spinner`, `test_review`, `test_safety`, `test_submission`)도 통과했다. 체험 창의 실제 화면 조작과 행사 VM 배치는 아직 검증하지 않았다.
 
 ### 회차 연결과 제출
 
@@ -70,12 +70,12 @@
 
 ## 배포 파일 SHA-256
 
-[배포 폴더](../release/)의 파일 식별값이다. 두 실행 파일은 Windows PE x64 GUI 형식이다. `gamestart.exe`는 9,982,976바이트, `RansomwareDemo.exe`는 13,824바이트다. 안내 EXE의 내장 HTML과 배포 HTML의 SHA-256은 모두 `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC`다.
+[배포 폴더](../release/)의 파일 식별값이다. 두 실행 파일은 Windows PE x64 GUI 형식이다. `gamestart.exe`는 9,982,976바이트, `RansomwareDemo.exe`는 15,872바이트다. 안내 EXE의 내장 HTML과 배포 HTML의 SHA-256은 모두 `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC`다.
 
 | 파일 | SHA-256 |
 | --- | --- |
 | `release/gamestart.exe` | `D11E189E4B4733A19B005B75EE0140A8ECB11BAE3BF66048ED224F95BC8B5433` |
-| `release/RansomwareDemo.exe` | `FDE0986EC9CB4D70DD1C1329D9E0F87DB97F0BDB3977E5F94AD8A493BF13FE6A` |
+| `release/RansomwareDemo.exe` | `A41ED825E5328C08C5934138FB0214A6B146DA4B11024EB0E6E9372884B15F00` |
 | `release/gamestart.html` | `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC` |
 | `release/사용안내.txt` | `85230B18BAEA35A817C529A9E4085B6D75B5E1E52FB006AD1CB58006669BDF54` |
 | `release/props/report.txt` | `3625F7479C908C62B65D89D2A3DFF18291E3A4EE8248AE3B23CEF3362542BA84` |

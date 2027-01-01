@@ -13,6 +13,8 @@ if ($LASTEXITCODE -ne 0) { throw "Demo compilation failed ($LASTEXITCODE)." }
 # This mode exercises the in-memory XOR/recovery and never opens a window.
 $process = Start-Process -FilePath $output -ArgumentList '--check' -WindowStyle Hidden -PassThru -Wait
 if ($process.ExitCode -ne 0) { throw "Demo self-check failed ($($process.ExitCode))." }
+$process = Start-Process -FilePath $output -ArgumentList '--check-layout' -WindowStyle Hidden -PassThru -Wait
+if ($process.ExitCode -ne 0) { throw "Demo button layout check failed ($($process.ExitCode))." }
 $checkDirectory = Join-Path $root 'build\oneclick\standalone-demo-check'
 [void][IO.Directory]::CreateDirectory($checkDirectory)
 $checkExe = Join-Path $checkDirectory 'RansomwareDemo.exe'
