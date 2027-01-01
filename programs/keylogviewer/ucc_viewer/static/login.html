@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>운영자 로그인 · HACKER'S MONITOR</title>
+  <link rel="stylesheet" href="/login.css">
+  <script src="/login.js" defer></script>
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <p class="login-kicker">HACKER'S MONITOR</p>
+    <h1>운영자 로그인</h1>
+    <p class="login-description">기록을 확인하려면 운영자 비밀번호를 입력하세요.</p>
+    <form id="login-form" action="/api/login" method="post">
+      <label for="login-password">비밀번호</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="256" required autofocus>
+      <button id="login-submit" type="submit">로그인</button>
+      <p id="login-message" class="login-message" role="alert" aria-live="polite"></p>
+    </form>
+    <p class="login-note">로그인 후 10분이 지나면 자동으로 로그아웃됩니다.</p>
+    <noscript><p class="login-message">로그인하려면 브라우저에서 JavaScript를 켜 주세요.</p></noscript>
+  </main>
+</body>
+</html>
