@@ -214,7 +214,11 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   async function requestStart(epoch) {
     const retrying = Boolean(startRequest.current);
     function send() {
-      startRequest.current ??= { key: crypto.randomUUID(), previousLeaseId: resultLeaseId };
+      startRequest.current ??= {
+        key: crypto.randomUUID(),
+        // A failed result lookup does not invalidate the lease this tab already observed.
+        previousLeaseId: lastSession?.lease_id ?? resultLeaseId,
+      };
       return request('/api/session/start', {
         method: 'POST', csrfToken, key: startRequest.current.key, body: { scenario: 'incident-response' },
       });

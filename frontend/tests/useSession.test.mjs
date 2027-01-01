@@ -740,7 +740,7 @@ test('manual end preserves a confirmed submission even when VM restoration fails
   assert.equal(app.state.canBegin, false);
 });
 
-test('a lost second start can recover its preparation timeout instead of showing the first score', async t => {
+async function checkLostSecondStart(t, firstResultStatus) {
   const routes = gameRoutes();
   routes[answersPath] = { submission };
   routes['/api/session/end'] = () => {
@@ -748,15 +748,23 @@ test('a lost second start can recover its preparation timeout instead of showing
     routes['/api/session/current'] = { session: null };
     return new Response(null, { status: 204 });
   };
-  routes['/api/session/result'] = {
+  const firstResult = {
     result: { ...game, status: 'completed', reason: 'USER_ENDED', answer_status: 'submitted', game_result: submission },
   };
+  routes['/api/session/result'] = firstResultStatus === 503 ? () => new Response(null, { status: 503 }) : firstResult;
   const app = await mountSession(t, routes);
   await app.confirm();
   await app.end();
-  assert.equal(app.state.phase, 'resultSaved');
-  assert.deepEqual(app.state.resultSummary, summary);
-  const firstResult = routes['/api/session/result'];
+  assert.equal(app.state.phase, firstResultStatus === 503 ? 'resultUnavailable' : 'resultSaved');
+  assert.deepEqual(app.state.resultSummary, firstResultStatus === 503 ? null : summary);
+  assert.equal(app.state.canBegin, true);
+
+  // Let a poll for the first game stay in flight until the second one has finished.
+  const delayed = deferred();
+  const poll = t.mock.fn(() => delayed.promise);
+  routes['/api/session/result'] = poll;
+  await app.tick(4000);
+  assert.equal(poll.mock.callCount(), 1);
 
   const keys = [];
   routes['/api/session/start'] = ({ headers }) => {
@@ -778,11 +786,19 @@ test('a lost second start can recover its preparation timeout instead of showing
     },
   };
   await app.tick(4000);
-  assert.equal(app.state.phase, 'preparationFailed');
-  assert.equal(app.state.failure, null);
-  assert.equal(app.state.canBegin, true);
-  assert.equal(app.state.resultSubmission, 'not_submitted');
-  assert.equal(app.state.resultSummary, null);
+  function assertSecondResult() {
+    assert.equal(app.state.phase, 'preparationFailed');
+    assert.equal(app.state.failure, null);
+    assert.equal(app.state.canBegin, true);
+    assert.equal(app.state.resultReason, 'PREPARATION_TIMEOUT');
+    assert.equal(app.state.resultSubmission, 'not_submitted');
+    assert.equal(app.state.resultSummary, null);
+  }
+  assertSecondResult();
+  await act(async () => delayed.resolve(firstResult));
+  assertSecondResult();
+
+  // A new poll returning a mismatched receipt cannot expose the first score either.
   const secondResult = routes['/api/session/result'];
   routes['/api/session/result'] = firstResult;
   await app.tick(4000);
@@ -790,11 +806,16 @@ test('a lost second start can recover its preparation timeout instead of showing
   assert.equal(app.state.resultSubmission, null);
   routes['/api/session/result'] = secondResult;
   await app.tick(4000);
-  assert.equal(app.state.phase, 'preparationFailed');
+  assertSecondResult();
   await app.confirm();
   assert.equal(keys.length, 2);
   assert.notEqual(keys[0], keys[1]);
-});
+}
+
+for (const status of [200, 503]) {
+  test(`a lost second start recovers its timeout after the first result returned ${status}`, t =>
+    checkLostSecondStart(t, status));
+}
 
 test('a submission conflict rechecks the receipt and supersedes an older empty lookup', async t => {
   const routes = gameRoutes();
