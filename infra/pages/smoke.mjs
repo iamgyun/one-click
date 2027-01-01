@@ -48,6 +48,42 @@ export function parseArgs(args) {
 
 class CheckFailure extends Error {}
 
+function hasFrontendEntry(body) {
+  let document = false;
+  let root = false;
+  let module = false;
+  let rawText;
+  let templates = 0;
+  // Inspect start tags without executing HTML or requesting its assets. Quoted
+  // attribute values may contain ">", and markup in comments/text is not a mount.
+  const tags = /<!--[\s\S]*?(?:-->|$)|<\/?([a-z][a-z0-9:-]*)\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+  for (const match of body.matchAll(tags)) {
+    if (!match[1]) continue;
+    const name = match[1].toLowerCase();
+    const closing = match[0].startsWith('</');
+    if (rawText) {
+      if (closing && name === rawText) rawText = undefined;
+      continue;
+    }
+    if (!closing && /^(?:script|style|textarea|title|noscript|iframe|xmp|noembed)$/.test(name)) rawText = name;
+    if (name === 'template') {
+      templates = closing ? Math.max(0, templates - 1) : templates + 1;
+      continue;
+    }
+    if (closing || templates) continue;
+    const attributes = new Map();
+    for (const attribute of match[2].matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+      const key = attribute[1].toLowerCase();
+      if (!attributes.has(key)) attributes.set(key, attribute[2] ?? attribute[3] ?? attribute[4] ?? '');
+    }
+    if (name === 'html') document = true;
+    if (name === 'div' && attributes.get('id') === 'root') root = true;
+    if (name === 'script' && attributes.get('type')?.toLowerCase() === 'module' &&
+        attributes.get('src')?.trim()) module = true;
+  }
+  return document && root && module;
+}
+
 async function readLimitedBody(response, maxBytes) {
   const reader = response.body?.getReader();
   if (!reader) return '';
@@ -108,7 +144,7 @@ async function checkRoute(spec, { origin, fetchImpl, timeoutMs, requireReady }) 
       }
       const body = await readLimitedBody(response, spec.html ? 256 * 1024 : 16 * 1024);
       if (spec.html) {
-        if (!/<html(?:\s|>)/i.test(body)) throw new CheckFailure('expected an HTML document');
+        if (!hasFrontendEntry(body)) throw new CheckFailure('expected the ONECLICK frontend entrypoint');
         return;
       }
       let data;

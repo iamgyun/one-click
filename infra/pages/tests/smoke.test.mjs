@@ -4,12 +4,29 @@ import { formatReport, main, parseArgs, runSmoke, validateOrigin } from '../smok
 
 const ORIGIN = 'https://one-click-lcf.pages.dev';
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+// Production index.html emitted by the current Vite frontend build. Asset hashes
+// may change without changing the entrypoint contract.
+const FRONTEND_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#020203" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>ONECLICK</title>
+    <script type="module" crossorigin src="/assets/index-kYnrT0qE.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-OdKnc567.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>`;
 
-function healthyFetch({ state = 'READY', available = true, calls = [] } = {}) {
+function healthyFetch({ state = 'READY', available = true, calls = [], rootHtml = FRONTEND_HTML } = {}) {
   return async (url, init) => {
     calls.push({ url, init });
     const path = new URL(url).pathname;
-    if (path === '/') return new Response('<!doctype html><html><body>ONECLICK</body></html>', {
+    if (path === '/') return new Response(rootHtml, {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     });
     let status = 200;
@@ -74,6 +91,49 @@ test('all probes are read-only, same-origin, unauthenticated, and refuse redirec
     assert.ok(init.signal instanceof AbortSignal);
     assert.deepEqual(Object.keys(init.headers).filter(name => name !== 'Accept' && name !== 'Origin'), []);
     assert.doesNotMatch(url, /browser-session|session\/start|desktop-access|heartbeat|session\/end/);
+  }
+});
+
+test('the static root accepts the production frontend and equivalent HTML attribute syntax', async () => {
+  for (const rootHtml of [
+    FRONTEND_HTML,
+    `<!doctype html><HTML><head>
+      <SCRIPT crossorigin src='/assets/index-nextHash.js' TYPE='module'></SCRIPT>
+      </head><body><div class='app' data-note='mount > div' id='root'></div></body></HTML>`,
+    '<!doctype html><html><body><div id=root></div><script src=/assets/index-nextHash.js type=module></script></body></html>',
+  ]) {
+    for (const requireReady of [false, true]) {
+      const report = await smoke(healthyFetch({ rootHtml }), { requireReady });
+      assert.equal(report.ok, true);
+    }
+  }
+});
+
+test('the static root rejects HTML without both frontend entrypoint markers in either readiness mode', async t => {
+  const cases = [
+    ['empty document', '<html></html>'],
+    ['maintenance document', '<html><body><h1>Maintenance</h1><p>Try again later.</p></body></html>'],
+    ['root mount only', '<html><body><div id="root"></div></body></html>'],
+    ['module entry only', '<html><body><script type="module" src="/assets/index-hash.js"></script></body></html>'],
+    ['commented markers', '<html><!-- <div id="root"></div><script type="module" src="/assets/index-hash.js"></script> --></html>'],
+    ['mount inside script text', '<html><script type="module" src="/assets/index-hash.js"></script><script>const example = \'<div id="root"></div>\';</script></html>'],
+    ['mount inside textarea text', '<html><textarea><div id="root"></div></textarea><script type="module" src="/assets/index-hash.js"></script></html>'],
+    ['inert template markers', '<html><template><div id="root"></div><script type="module" src="/assets/index-hash.js"></script></template></html>'],
+    ['mount text inside an attribute', '<html><p title=\'<div id="root"></div>\'>Maintenance</p><script type="module" src="/assets/index-hash.js"></script></html>'],
+    ['inline module only', '<html><div id="root"></div><script type="module">console.log("maintenance")</script></html>'],
+    ['empty module source', '<html><div id="root"></div><script type="module" src=" "></script></html>'],
+    ['non-module script', '<html><div id="root"></div><script src="/assets/index-hash.js"></script></html>'],
+  ];
+  for (const [name, rootHtml] of cases) {
+    for (const requireReady of [false, true]) {
+      await t.test(`${name}; requireReady=${requireReady}`, async () => {
+        const report = await smoke(healthyFetch({ rootHtml }), { requireReady });
+        assert.equal(report.ok, false);
+        assert.equal(report.checks[0].ok, false);
+        assert.equal(report.checks[0].problem, 'expected the ONECLICK frontend entrypoint');
+        assert.ok(report.checks.slice(1).every(check => check.ok));
+      });
+    }
   }
 });
 
@@ -155,6 +215,10 @@ test('oversized response bodies fail without rendering their content', async () 
   })));
   assert.equal(report.ok, false);
   assert.equal(report.checks[1].problem, 'response exceeded size limit');
+
+  const htmlReport = await smoke(healthyFetch({ rootHtml: FRONTEND_HTML + 'x'.repeat(256 * 1024) }));
+  assert.equal(htmlReport.ok, false);
+  assert.equal(htmlReport.checks[0].problem, 'response exceeded size limit');
 });
 
 test('bounded retries tolerate propagation and stop after success or the configured limit', async () => {
@@ -192,6 +256,10 @@ test('reports and CLI errors exclude response bodies, credentials, headers and t
   });
   assert.equal(exitCode, 1);
   assert.doesNotMatch(output.join('\n'), new RegExp(secret));
+
+  const htmlFailure = await smoke(healthyFetch({ rootHtml: `<html><body>${secret}</body></html>` }));
+  assert.equal(htmlFailure.ok, false);
+  assert.doesNotMatch(formatReport(htmlFailure), new RegExp(secret));
 
   const failed = await smoke(async () => { throw new Error(secret); });
   assert.doesNotMatch(formatReport(failed), new RegExp(secret));
