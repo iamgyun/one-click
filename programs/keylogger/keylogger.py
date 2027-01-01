@@ -23,6 +23,48 @@ if not LOGGER.handlers:
     LOGGER.addHandler(logging.NullHandler())
 
 
+class DiagnosticLogState:
+    """Separate a sticky logging failure from the shared collection stop signal."""
+
+    def __init__(self):
+        self.admission_lock = threading.Lock()
+        self.failed = threading.Event()
+        self.stop_event = threading.Event()
+
+    def fail(self):
+        # Serialize the failure transition with accepting a keyboard event.
+        # Logging itself must stay outside this lock to avoid handler inversion.
+        with self.admission_lock:
+            self.failed.set()
+            self.stop_event.set()
+
+
+class DiagnosticFileHandler(RotatingFileHandler):
+    def __init__(self, *args, log_state, **kwargs):
+        self.log_state = log_state
+        super().__init__(*args, **kwargs)
+
+    def handleError(self, record):
+        # No recursive logging or stderr fallback: both can expose private data.
+        self.log_state.fail()
+
+    def emit(self, record):
+        if not self.log_state.failed.is_set():
+            super().emit(record)
+
+    def flush(self):
+        try:
+            super().flush()
+        except Exception:
+            self.log_state.fail()
+
+    def close(self):
+        try:
+            super().close()
+        except Exception:
+            self.log_state.fail()
+
+
 class KeyLogger:
     def __init__(
         self,
@@ -33,6 +75,7 @@ class KeyLogger:
         max_buffered_chars=MAX_BUFFERED_CHARS,
         max_save_failures=MAX_SAVE_FAILURES,
         save_interval=SAVE_INTERVAL,
+        log_state=None,
     ):
         if min(max_buffered_events, max_buffered_chars, max_save_failures) < 1:
             raise ValueError("버퍼와 저장 재시도 한도는 1 이상이어야 합니다.")
@@ -46,10 +89,11 @@ class KeyLogger:
         self.save_interval = save_interval
         self.events = queue.Queue(maxsize=max_buffered_events)
         self.pending = []
-        self.stop_event = threading.Event()
+        self.log_state = log_state if log_state is not None else DiagnosticLogState()
+        self.stop_event = self.log_state.stop_event
         self.consecutive_failures = 0
         self.failure_reason = None
-        self._buffer_lock = threading.Lock()
+        self._buffer_lock = self.log_state.admission_lock
         self._buffered_events = 0
         self._buffered_chars = 0
         self._accepting = True
@@ -162,13 +206,15 @@ class KeyLogger:
         started = False
         final_saved = False
         try:
-            listener.start()
-            started = True
-            while listener.is_alive():
-                if self.stop_event.wait(self.save_interval):
-                    break
-                if not self.save_pending() and self.stop_event.is_set():
-                    break
+            # A failed startup diagnostic must not start keyboard capture.
+            if not self.log_state.failed.is_set():
+                listener.start()
+                started = True
+                while listener.is_alive():
+                    if self.stop_event.wait(self.save_interval):
+                        break
+                    if not self.save_pending() and self.stop_event.is_set():
+                        break
         except KeyboardInterrupt:
             LOGGER.info("입력 기록을 중지합니다.")
         finally:
@@ -188,13 +234,16 @@ class KeyLogger:
                         self.buffered_chars,
                     )
 
+        if self.log_state.failed.is_set():
+            with self._buffer_lock:
+                self._halt_locked("진단 로그 기록 실패")
         if self.failure_reason is not None:
             LOGGER.error("입력 기록 중지: %s", self.failure_reason)
         # 중단 직후 최종 저장이 성공해도 장애/입력 누락 사실을 성공으로 숨기지 않습니다.
         return 1 if self.failure_reason is not None or not final_saved else 0
 
 
-def main():
+def main(*, log_state=None):
     connection = None
 
     try:
@@ -218,7 +267,7 @@ def main():
         # 이미 존재하는 테이블에도 필요한 열이 있는지 확인합니다.
         connection.execute("SELECT id, content FROM keylogger LIMIT 0")
 
-        return KeyLogger(connection).run()
+        return KeyLogger(connection, log_state=log_state).run()
 
     except (sqlite3.Error, OSError) as error:
         LOGGER.error("실행 오류: %s", type(error).__name__)
@@ -239,10 +288,12 @@ def run_background(log_path=None):
     else:
         log_path = Path(log_path)
 
+    log_state = DiagnosticLogState()
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        handler = RotatingFileHandler(
-            log_path, maxBytes=LOG_MAX_BYTES, backupCount=1, encoding="utf-8"
+        handler = DiagnosticFileHandler(
+            log_path, maxBytes=LOG_MAX_BYTES, backupCount=1, encoding="utf-8",
+            log_state=log_state,
         )
     except (OSError, ValueError):
         # 진단 로그를 준비하지 못한 경우 수집을 시작하지 않습니다.
@@ -254,16 +305,18 @@ def run_background(log_path=None):
     LOGGER.addHandler(handler)
     try:
         try:
-            exit_code = main()
+            exit_code = main(log_state=log_state)
         except Exception as error:
             LOGGER.error("예상하지 못한 실행 오류: %s", type(error).__name__)
             exit_code = 1
         LOGGER.info("프로그램 종료 코드: %d", exit_code)
-        return exit_code
     finally:
         LOGGER.removeHandler(handler)
         LOGGER.setLevel(previous_level)
         handler.close()
+    # Include failures in the final status message and in flush/close itself.
+    # Preserve an existing nonzero exit code instead of masking its cause.
+    return exit_code if exit_code else int(log_state.failed.is_set())
 
 
 if __name__ == "__main__":

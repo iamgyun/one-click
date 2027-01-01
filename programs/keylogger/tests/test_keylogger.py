@@ -138,6 +138,32 @@ class ControlledConnection:
         self.connection.close()
 
 
+class FailingLogStream:
+    """Inject an I/O failure while retaining the real temporary file lifecycle."""
+
+    def __init__(self, stream, operation):
+        self.stream = stream
+        self.operation = operation
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def write(self, text):
+        if self.operation == "write":
+            raise OSError("SYNTHETIC_PRIVATE_LOG_WRITE_ERROR")
+        return self.stream.write(text)
+
+    def flush(self):
+        if self.operation == "flush":
+            raise OSError("SYNTHETIC_PRIVATE_LOG_FLUSH_ERROR")
+        return self.stream.flush()
+
+    def close(self):
+        self.stream.close()
+        if self.operation == "close":
+            raise OSError("SYNTHETIC_PRIVATE_LOG_CLOSE_ERROR")
+
+
 class KeyLoggerSafetyTests(unittest.TestCase):
     def setUp(self):
         self.output = io.StringIO()
@@ -482,7 +508,7 @@ class KeyLoggerSafetyTests(unittest.TestCase):
         self.subject.RECORD_ID = "SYNTHETIC_WINDOWS_ACCOUNT_26"
         factory = ListenerFactory(secret, alive_checks=0)
         log_path = Path(self.directory.name) / "logs" / "keylogger.log"
-        real_handler_factory = self.subject.RotatingFileHandler
+        real_handler_factory = self.subject.DiagnosticFileHandler
         created_handlers = []
 
         def capture_handler(*args, **kwargs):
@@ -491,7 +517,7 @@ class KeyLoggerSafetyTests(unittest.TestCase):
             return handler
 
         with mock.patch.object(self.subject.keyboard, "Listener", factory):
-            with mock.patch.object(self.subject, "RotatingFileHandler", side_effect=capture_handler):
+            with mock.patch.object(self.subject, "DiagnosticFileHandler", side_effect=capture_handler):
                 with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
                     result = self.subject.run_background(log_path)
         self.assertEqual(result, 0)
@@ -567,7 +593,7 @@ class KeyLoggerSafetyTests(unittest.TestCase):
     def test_background_unexpected_error_logs_only_type_and_closes_handler(self):
         private_details = "SYNTHETIC_UNEXPECTED_EXCEPTION_DETAILS_58"
         log_path = Path(self.directory.name) / "keylogger.log"
-        real_handler_factory = self.subject.RotatingFileHandler
+        real_handler_factory = self.subject.DiagnosticFileHandler
         handlers = []
 
         def capture_handler(*args, **kwargs):
@@ -576,11 +602,11 @@ class KeyLoggerSafetyTests(unittest.TestCase):
             return handler
 
         with mock.patch.object(self.subject, "main", side_effect=RuntimeError(private_details)) as main:
-            with mock.patch.object(self.subject, "RotatingFileHandler", side_effect=capture_handler):
+            with mock.patch.object(self.subject, "DiagnosticFileHandler", side_effect=capture_handler):
                 with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
                     result = self.subject.run_background(log_path)
         self.assertEqual(result, 1)
-        main.assert_called_once_with()
+        main.assert_called_once_with(log_state=mock.ANY)
         content = log_path.read_text(encoding="utf-8")
         self.assertIn("RuntimeError", content)
         self.assertNotIn(private_details, content)
@@ -597,14 +623,14 @@ class KeyLoggerSafetyTests(unittest.TestCase):
                 path = Path(self.directory.name) / f"status-{exit_code}.log"
                 with mock.patch.object(self.subject, "main", return_value=exit_code) as main:
                     self.assertEqual(self.subject.run_background(path), exit_code)
-                main.assert_called_once_with()
+                main.assert_called_once_with(log_state=mock.ANY)
                 self.assertEqual(self.subject.LOGGER.level, logging.WARNING)
                 self.assertEqual(self.subject.LOGGER.handlers, previous_handlers)
 
     def test_background_rotates_at_256_kib_with_only_one_backup(self):
         log_path = Path(self.directory.name) / "keylogger.log"
 
-        def emit_synthetic_statuses():
+        def emit_synthetic_statuses(**kwargs):
             for index in range(700):
                 self.subject.LOGGER.info("synthetic-status-%04d %s", index, "x" * 1000)
             return 0
@@ -627,6 +653,213 @@ class KeyLoggerSafetyTests(unittest.TestCase):
         expected = local_data / "OneClickKeylogger" / "keylogger.log"
         self.assertTrue(expected.is_file())
         self.assertTrue(expected.read_text(encoding="utf-8").strip())
+
+    def assert_runtime_log_failure_stops_collection(self, operation):
+        log_path = Path(self.directory.name) / "keylogger.log"
+        handlers = []
+        real_handler_factory = self.subject.DiagnosticFileHandler
+        real_connect = sqlite3.connect
+        connections = []
+        factory = ListenerFactory("synthetic-pending", alive_checks=100)
+        errors = io.StringIO()
+
+        def capture_handler(*args, **kwargs):
+            handler = real_handler_factory(*args, **kwargs)
+            handlers.append(handler)
+            return handler
+
+        def fail_runtime_log():
+            if connections[0].write_attempts != 1:
+                return
+            handler = handlers[0]
+            if operation == "rotation":
+                # A directory at the backup path makes actual rollover fail.
+                backup = Path(str(log_path) + ".1")
+                backup.mkdir()
+                (backup / "keep.txt").write_text("synthetic", encoding="utf-8")
+                handler.maxBytes = 1
+            else:
+                handler.stream = FailingLogStream(handler.stream, operation)
+
+        def connect_temp_only(path, *args, **kwargs):
+            self.assertEqual(Path(path).resolve(), self.db_path.resolve())
+            connection = ControlledConnection(
+                real_connect(path, *args, **kwargs), failures=[True, False],
+                before_write=fail_runtime_log,
+            )
+            connections.append(connection)
+            return connection
+
+        with mock.patch.object(self.subject, "DiagnosticFileHandler", side_effect=capture_handler):
+            with mock.patch.object(self.subject.sqlite3, "connect", side_effect=connect_temp_only):
+                with mock.patch.object(self.subject.keyboard, "Listener", factory):
+                    with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", errors):
+                        result = self.subject.run_background(log_path)
+
+        self.assertEqual(result, 1)
+        self.assertTrue(handlers[0].log_state.failed.is_set())
+        self.assertTrue(handlers[0].log_state.stop_event.is_set())
+        self.assertEqual(factory.instance.lifecycle, ["start", "stop", "join"])
+        self.assertIs(factory.instance.on_press(FakeKeyCode("after-stop")), False)
+        self.assertEqual(connections[0].write_attempts, 2)
+        self.assertTrue(connections[0].closed)
+        self.assertEqual(self.saved(), "synthetic-pending")
+        self.assertIsNone(handlers[0].stream)
+        self.assertNotIn(handlers[0], self.subject.LOGGER.handlers)
+        self.assertEqual(errors.getvalue(), "")
+
+    def test_runtime_log_write_failure_stops_and_final_saves_once(self):
+        self.assert_runtime_log_failure_stops_collection("write")
+
+    def test_runtime_log_flush_failure_stops_and_final_saves_once(self):
+        self.assert_runtime_log_failure_stops_collection("flush")
+
+    def test_runtime_log_rotation_failure_stops_and_final_saves_once(self):
+        self.assert_runtime_log_failure_stops_collection("rotation")
+
+    def test_first_log_write_failure_prevents_listener_start_without_streams(self):
+        log_path = Path(self.directory.name) / "keylogger.log"
+        factory = ListenerFactory("must-not-collect", alive_checks=100)
+        real_handler_factory = self.subject.DiagnosticFileHandler
+        handlers = []
+
+        def failing_handler(*args, **kwargs):
+            handler = real_handler_factory(*args, **kwargs)
+            handler.stream = FailingLogStream(handler.stream, "write")
+            handlers.append(handler)
+            return handler
+
+        with mock.patch.object(self.subject, "DiagnosticFileHandler", side_effect=failing_handler):
+            with mock.patch.object(self.subject.keyboard, "Listener", factory):
+                with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                    result = self.subject.run_background(log_path)
+        self.assertEqual(result, 1)
+        self.assertEqual(factory.instance.lifecycle, [])
+        self.assertEqual(self.saved(), "")
+        self.assertIsNone(handlers[0].stream)
+
+    def test_log_failure_wakes_wait_and_rejects_callbacks_before_cleanup(self):
+        state = self.subject.DiagnosticLogState()
+        logger = self.logger(log_state=state)
+        self.type_text(logger, "before-failure")
+        state.fail()
+        self.assertTrue(logger.stop_event.wait(0))
+        self.assertIs(logger.on_press(FakeKeyCode("after-failure")), False)
+        self.assertTrue(logger.save_pending())
+        self.assertEqual(self.saved(), "before-failure")
+
+    def test_log_failure_cannot_overtake_callback_between_check_and_enqueue(self):
+        state = self.subject.DiagnosticLogState()
+        logger = self.logger(log_state=state)
+        at_enqueue = threading.Event()
+        release_callback = threading.Event()
+        failure_started = threading.Event()
+        failure_finished = threading.Event()
+        outcomes = {}
+        original_put = logger.events.put_nowait
+
+        def paused_put(value):
+            at_enqueue.set()
+            if not release_callback.wait(3):
+                raise AssertionError("Test failed to release the synthetic callback")
+            outcomes["failure_when_enqueued"] = state.failed.is_set()
+            original_put(value)
+
+        def callback():
+            try:
+                outcomes["callback"] = logger.on_press(FakeKeyCode("before"))
+            except BaseException as exc:
+                outcomes["callback_error"] = exc
+
+        def fail():
+            failure_started.set()
+            state.fail()
+            failure_finished.set()
+
+        incoming = threading.Thread(target=callback, daemon=True)
+        failing = threading.Thread(target=fail, daemon=True)
+        with mock.patch.object(logger.events, "put_nowait", side_effect=paused_put):
+            incoming.start()
+            try:
+                self.assertTrue(at_enqueue.wait(1), "Callback did not reach enqueue")
+                failing.start()
+                self.assertTrue(failure_started.wait(1))
+                # The in-progress acceptance must finish before failure commits.
+                self.assertFalse(failure_finished.wait(0.1))
+            finally:
+                release_callback.set()
+                incoming.join(2)
+                if failing.ident is not None:
+                    failing.join(2)
+        self.assertFalse(incoming.is_alive())
+        self.assertFalse(failing.is_alive())
+        self.assertNotIn("callback_error", outcomes)
+        self.assertIsNone(outcomes["callback"])
+        self.assertFalse(outcomes["failure_when_enqueued"])
+        self.assertTrue(failure_finished.is_set())
+        self.assertIs(logger.on_press(FakeKeyCode("after")), False)
+        self.assertEqual(logger.buffered_events, 1)
+        self.assertTrue(logger.save_pending())
+        self.assertEqual(self.saved(), "before")
+
+    def test_log_failure_on_final_status_cannot_report_success(self):
+        log_path = Path(self.directory.name) / "keylogger.log"
+        real_handler_factory = self.subject.DiagnosticFileHandler
+        handlers = []
+
+        def capture_handler(*args, **kwargs):
+            handler = real_handler_factory(*args, **kwargs)
+            handlers.append(handler)
+            return handler
+
+        def finish_successfully(**kwargs):
+            handlers[0].stream = FailingLogStream(handlers[0].stream, "write")
+            return 0
+
+        with mock.patch.object(self.subject, "DiagnosticFileHandler", side_effect=capture_handler):
+            with mock.patch.object(self.subject, "main", side_effect=finish_successfully):
+                with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                    self.assertEqual(self.subject.run_background(log_path), 1)
+        self.assertIsNone(handlers[0].stream)
+
+    def test_log_close_failure_returns_failure_and_preserves_nonzero_exit(self):
+        real_handler_factory = self.subject.DiagnosticFileHandler
+        previous_handlers = list(self.subject.LOGGER.handlers)
+        for main_code, expected in ((0, 1), (7, 7)):
+            with self.subTest(main_code=main_code):
+                handlers = []
+
+                def failing_close_handler(*args, **kwargs):
+                    handler = real_handler_factory(*args, **kwargs)
+                    handler.stream = FailingLogStream(handler.stream, "close")
+                    handlers.append(handler)
+                    return handler
+
+                with mock.patch.object(self.subject, "DiagnosticFileHandler", side_effect=failing_close_handler):
+                    with mock.patch.object(self.subject, "main", return_value=main_code):
+                        with mock.patch.object(sys, "stdout", None), mock.patch.object(sys, "stderr", None):
+                            result = self.subject.run_background(Path(self.directory.name) / f"close-{main_code}.log")
+                self.assertEqual(result, expected)
+                self.assertTrue(handlers[0].log_state.failed.is_set())
+                self.assertIsNone(handlers[0].stream)
+                self.assertEqual(self.subject.LOGGER.handlers, previous_handlers)
+
+    def test_failed_handler_does_not_retry_or_emit_stderr(self):
+        state = self.subject.DiagnosticLogState()
+        handler = self.subject.DiagnosticFileHandler(
+            Path(self.directory.name) / "keylogger.log", log_state=state,
+        )
+        self.addCleanup(handler.close)
+        errors = io.StringIO()
+        record = logging.LogRecord("synthetic", logging.ERROR, __file__, 1, "private-synthetic", (), None)
+        with mock.patch.object(handler.stream, "write", side_effect=OSError("private-error")) as write:
+            with mock.patch.object(sys, "stderr", errors):
+                handler.emit(record)
+                handler.emit(record)
+                handler.emit(record)
+            write.assert_called_once()
+        self.assertTrue(state.failed.is_set())
+        self.assertEqual(errors.getvalue(), "")
 
 
 if __name__ == "__main__":

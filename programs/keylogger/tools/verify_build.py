@@ -3,6 +3,7 @@
 import importlib.util
 import marshal
 from pathlib import Path
+import re
 import sys
 import types
 import unittest
@@ -31,8 +32,15 @@ def main():
         if pe.FILE_HEADER.Machine != 0x8664 or pe.OPTIONAL_HEADER.Subsystem != 2:
             raise RuntimeError("Expected a Windows x64 windowed executable (no console)")
     archive = CArchiveReader(str(executable))
-    if "python314.dll" not in archive.toc or sys.version_info[:2] != (3, 14):
-        raise RuntimeError("Use Python 3.14 to verify this Python 3.14 bundle")
+    python_libraries = sorted(
+        name for name in archive.toc if re.fullmatch(r"python\d{2,}\.dll", name)
+    )
+    expected_library = f"python{sys.version_info.major}{sys.version_info.minor}.dll"
+    if python_libraries != [expected_library]:
+        raise RuntimeError(
+            "Verify with the same Python major/minor as the bundle; "
+            f"found {python_libraries}, verifier expects {expected_library}"
+        )
     bundled = marshal.loads(archive.extract("keylogger"))
     source = compile((ROOT / "keylogger.py").read_bytes(), "keylogger.py", "exec")
     if normalize(bundled) != normalize(source):

@@ -1,4 +1,4 @@
-# Windows x64 / Python 3.14.11: versions used for the PR #21 rebuild.
+# Windows x64 / Python 3.11.9: versions used for the PR #21 logging-failure rebuild.
 altgraph==0.17.5
 packaging==26.4
 pefile==2024.8.26
