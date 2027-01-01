@@ -326,6 +326,30 @@
   color: #ffb2b2;
 }
 .pairing__dialog h2:focus { outline: none; }
+.pairing__dialog h2:has(+ .pairing__close) { padding-right: 30px; }
+.pairing__dialog p { white-space: pre-line; }
+.pairing__close {
+  position: absolute;
+  top: 16px;
+  right: 10px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: #d4d4dc;
+  font-size: 24px;
+  cursor: pointer;
+}
+.pairing__steps {
+  margin: 18px 0 0;
+  padding-left: 1.4em;
+  color: #d4d4dc;
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: keep-all;
+}
+.pairing__steps li + li { margin-top: 8px; }
+.pairing__steps li::marker { color: #fafafd; font-weight: 700; }
 .pairing__dialog .pairing__notice { margin-top: 12px; max-width: none; text-align: left; }
 .pairing__result {
   display: grid;
@@ -376,10 +400,15 @@
   box-shadow: 0 24px 72px #000b;
 }
 .experience__confirm::backdrop { background: #0009; }
-.experience__confirm h2 { font-size: 20px; letter-spacing: -0.035em; text-wrap: balance; }
+.experience__confirm h2 { font-size: 20px; letter-spacing: -0.035em; text-wrap: balance; word-break: keep-all; }
 .experience__confirm p { margin-top: 12px; color: #d4d4dc; font-size: 14px; line-height: 1.7; word-break: keep-all; }
 .experience__confirm .experience__actions { flex-direction: row; justify-content: flex-end; margin-top: 24px; }
 .experience__confirm .experience__button { width: auto; }
+
+@media (max-width: 390px) {
+  .experience__confirm { padding: 20px; }
+  .experience__confirm .experience__button { width: 100%; }
+}
 
 @container (max-width: 690px) {
   .result-guide { padding-inline: 22px; }

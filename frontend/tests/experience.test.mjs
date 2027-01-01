@@ -97,6 +97,26 @@ test('Korean and English provide state labels, next steps and touch instructions
   }
 });
 
+test('save instructions match the game buttons and distinguish unknown from unsaved results', () => {
+  for (const [lang, connect, reconnect, submit] of [
+    ['ko', '회차 연결', '다시 연결', '최종 제출'],
+    ['en', 'Connect', 'Reconnect', 'Submit answers'],
+  ]) {
+    const { pairing } = translations[lang].experience;
+    const [link, enter, save] = pairing.codeSteps;
+    for (const action of [connect, reconnect]) {
+      assert.ok(link.includes(action));
+      assert.ok(pairing.replaceNote.includes(action));
+    }
+    assert.match(enter, /12/);
+    assert.ok(save.includes(submit));
+    assert.notEqual(pairing.showCode, pairing.close);
+    assert.notEqual(pairing.endUnsavedTitle, pairing.endTitle);
+    assert.notEqual(pairing.endUnsaved, pairing.endAnyway);
+    assert.notEqual(pairing.endUnsubmitted, pairing.endUnknown);
+  }
+});
+
 test('both result pages include navigation and safety guidance in each language', () => {
   for (const { experience: { result } } of Object.values(translations)) {
     const { guide, showGuide, backToResult } = result;

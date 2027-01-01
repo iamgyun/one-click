@@ -136,7 +136,7 @@ function ConfirmAction({ title, message, cancel, confirm, onConfirm, children, c
   );
 }
 
-function PairingDialog({ pairing, copy, notice, onClose }) {
+function PairingDialog({ pairing, copy, notice, onClose, onShowCode }) {
   const { status, code, seconds, issuing, expired, reissue, issue } = pairing;
   const dialog = useRef(null);
   const heading = useRef(null);
@@ -144,8 +144,8 @@ function PairingDialog({ pairing, copy, notice, onClose }) {
   const [confirming, setConfirming] = useState(true);
   const result = !confirming && !issuing && (code || expired);
   const canIssue = !issuing && status === 'not_submitted';
-  const title = result ? (code ? copy.code : copy.expired) : (reissue ? copy.replaceTitle : copy.issueTitle);
-  const message = result ? (code ? copy.codeNote : copy.afterExpiry) : (reissue ? copy.replaceNote : copy.issueNote);
+  const title = result ? (code ? copy.codeTitle : copy.expired) : (reissue ? copy.replaceTitle : copy.issueTitle);
+  const message = result ? copy.afterExpiry : (reissue ? copy.replaceNote : copy.issueNote);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -171,15 +171,20 @@ function PairingDialog({ pairing, copy, notice, onClose }) {
       onCancel={onClose}
     >
       <h2 ref={heading} id={label} tabIndex={-1}>{title}</h2>
-      <p id={label + '-note'}>{message}</p>
-      {result && code && (
-        <div className="pairing__result">
-          <output className="pairing__code" aria-label={copy.code}>{formatCode(code)}</output>
-          <span className="pairing__time" role="timer">
-            {copy.time} <strong>{formatTime(seconds)}</strong>
-          </span>
-        </div>
-      )}
+      {result && code ? (
+        <>
+          <button type="button" className="pairing__close" aria-label={copy.close} onClick={onClose}>×</button>
+          <div className="pairing__result">
+            <output className="pairing__code" aria-label={copy.code}>{formatCode(code)}</output>
+            <span className="pairing__time" role="timer">
+              {copy.time} <strong>{formatTime(seconds).padStart(5, '0')}</strong>
+            </span>
+          </div>
+          <ol className="pairing__steps" id={label + '-note'}>
+            {copy.codeSteps.map(step => <li key={step}>{step}</li>)}
+          </ol>
+        </>
+      ) : <p id={label + '-note'}>{message}</p>}
       {notice && <div className="pairing__notice" role="alert">{notice}</div>}
       <div className="experience__actions">
         {result ? (
@@ -187,7 +192,9 @@ function PairingDialog({ pairing, copy, notice, onClose }) {
             <button type="button" className="action-button experience__button experience__button--secondary" disabled={!canIssue} onClick={() => setConfirming(true)}>
               {copy.replace}
             </button>
-            <button type="button" className="action-button experience__button" onClick={onClose}>{copy.close}</button>
+            <button type="button" className="action-button experience__button" onClick={code ? onShowCode : onClose}>
+              {code ? copy.showCode : copy.close}
+            </button>
           </>
         ) : (
           <>
@@ -253,7 +260,15 @@ function PairingControl({ pairing, copy, resultCopy }) {
           {copy.replace}
         </button>
       )}
-      {open && <PairingDialog pairing={pairing} copy={copy} notice={notice} onClose={() => setOpen(false)} />}
+      {open && (
+        <PairingDialog
+          pairing={pairing}
+          copy={copy}
+          notice={notice}
+          onClose={() => setOpen(false)}
+          onShowCode={() => { setExpanded(true); setOpen(false); }}
+        />
+      )}
       {!open && notice && <span className="pairing__notice" role="alert">{notice}</span>}
     </div>
   );
@@ -281,6 +296,7 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
   else if (showDesktop && connection !== 'connected') screenPhase = connection;
   const inGame = screenPhase === 'active';
   const submitted = pairing.status === 'submitted';
+  const unsaved = pairing.status === 'not_submitted';
   let title = needsConsent ? consentCopy.required : copy[screenPhase];
   let help = needsConsent ? consentCopy.beforeConnection : copy.help[screenPhase];
   if (resultSubmission && (screenPhase === 'resultSaved' || screenPhase === 'resultInterrupted') &&
@@ -408,10 +424,10 @@ export default function ExperiencePage({ copy, consentCopy, requiresRecordingCon
               <ConfirmAction
                 key={leaseId}
                 className="action-button experience__button experience__button--secondary"
-                title={copy.pairing.endTitle}
-                message={pairing.status === 'not_submitted' ? copy.pairing.endUnsubmitted : copy.pairing.endUnknown}
-                cancel={copy.pairing.cancel}
-                confirm={copy.pairing.endAnyway}
+                title={unsaved ? copy.pairing.endUnsavedTitle : copy.pairing.endTitle}
+                message={unsaved ? copy.pairing.endUnsubmitted : copy.pairing.endUnknown}
+                cancel={copy.pairing.backToGame}
+                confirm={unsaved ? copy.pairing.endUnsaved : copy.pairing.endAnyway}
                 onConfirm={endSession}
               >
                 <Icon name="stop" size={19} />{copy.endVm}
