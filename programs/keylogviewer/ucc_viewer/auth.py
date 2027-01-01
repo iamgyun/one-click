@@ -29,6 +29,8 @@ ATTEMPT_WINDOW = 60
 MAX_IP_ATTEMPTS = 5
 MAX_GLOBAL_ATTEMPTS = 30
 MAX_CONFIG_BYTES = 4096
+ACCESS_CONFIG_NAME = "operator-access.json"
+MAX_OPERATOR_IPS = 5
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 _COOKIE_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+\Z")
 _COOKIE_VALUE = re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*\Z")
@@ -98,6 +100,25 @@ def _token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).digest()
 
 
+def _operator_addresses(allowed_ips) -> frozenset[str]:
+    """Keep every admitted address's five attempts within the global budget."""
+    if not isinstance(allowed_ips, (list, tuple)) or len(allowed_ips) > MAX_OPERATOR_IPS:
+        raise ValueError("운영자 접속 IP 설정을 확인하세요.")
+    addresses = {"127.0.0.1"}
+    for value in allowed_ips:
+        if not isinstance(value, str):
+            raise ValueError("운영자 접속 IP 설정을 확인하세요.")
+        address = ipaddress.IPv4Address(value)
+        if (address.is_unspecified or address.is_multicast or str(address) == "255.255.255.255"
+                or str(address) in addresses):
+            raise ValueError("운영자 접속 IP 설정을 확인하세요.")
+        addresses.add(str(address))
+    # No admitted peer can spend the attempts reserved by another IP's quota.
+    if len(addresses) * MAX_IP_ATTEMPTS > MAX_GLOBAL_ATTEMPTS:
+        raise ValueError("운영자 접속 IP 수와 로그인 제한을 확인하세요.")
+    return frozenset(addresses)
+
+
 def _cookie_token(cookie_headers: list[str]) -> str | None:
     if not isinstance(cookie_headers, (list, tuple)) or len(cookie_headers) != 1:
         return None
@@ -134,6 +155,7 @@ class AuthManager:
         clock=time.monotonic,
         session_ttl: int = SESSION_TTL,
         initial_password_path: Path | None = None,
+        allowed_ips: tuple[str, ...] | list[str] = (),
     ):
         _validate_credentials(credentials)
         if type(session_ttl) is not int or not 1 <= session_ttl <= 86400:
@@ -142,6 +164,7 @@ class AuthManager:
         self._credentials = credentials
         self._clock = clock
         self._initial_password_path = initial_password_path
+        self._allowed_ips = _operator_addresses(allowed_ips)
         self._lock = threading.Lock()
         self._sessions: dict[bytes, float] = {}
         self._global_attempts: deque[float] = deque()
@@ -160,13 +183,20 @@ class AuthManager:
             if not attempts:
                 del self._attempts_by_ip[address]
 
-    def login(self, password: str, client_ip: str) -> tuple[int, str | None]:
+    def allows_client(self, client_ip: str) -> bool:
         try:
-            if not isinstance(client_ip, str) or len(client_ip) > 64:
-                raise ValueError()
-            address = str(ipaddress.ip_address(client_ip))
-        except ValueError:
-            address = "invalid-address"
+            if not isinstance(client_ip, str):
+                return False
+            return str(ipaddress.IPv4Address(client_ip)) in self._allowed_ips
+        except (ValueError, TypeError):
+            return False
+
+    def login(self, password: str, client_ip: str) -> tuple[int, str | None]:
+        # The socket peer, never a forwarded header, must be admitted before
+        # allocating limiter state or performing password verification.
+        if not self.allows_client(client_ip):
+            return 403, None
+        address = str(ipaddress.IPv4Address(client_ip))
         with self._lock:
             now = self._clock()
             self._prune_locked(now)
@@ -277,6 +307,26 @@ def _read_credentials(path: Path) -> Credentials:
     return credentials
 
 
+def _read_operator_addresses(directory: Path) -> list[str]:
+    path = directory / ACCESS_CONFIG_NAME
+    if path.is_symlink():
+        raise ValueError()
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_CONFIG_BYTES + 1)
+    except FileNotFoundError:
+        return []
+    if len(raw) > MAX_CONFIG_BYTES:
+        raise ValueError()
+    data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object)
+    if (not isinstance(data, dict) or set(data) != {"version", "allowed_ips"}
+            or type(data["version"]) is not int or data["version"] != 1
+            or not isinstance(data["allowed_ips"], list)):
+        raise ValueError()
+    _operator_addresses(data["allowed_ips"])
+    return data["allowed_ips"]
+
+
 def _write_new_file(path: Path, content: bytes) -> None:
     """Publish complete files without overwriting an existing destination."""
     descriptor, temporary_name = tempfile.mkstemp(prefix=".auth-", dir=path.parent)
@@ -329,10 +379,12 @@ def load_auth(directory: Path | None = None) -> AuthManager:
     try:
         selected = default_auth_directory() if directory is None else Path(directory)
         selected.mkdir(mode=0o700, parents=True, exist_ok=True)
+        allowed_ips = _read_operator_addresses(selected)
         try:
             credentials = _read_credentials(selected / "auth.json")
         except FileNotFoundError:
             credentials = _bootstrap(selected)
-        return AuthManager(credentials, initial_password_path=selected / "initial-password.txt")
+        return AuthManager(credentials, initial_password_path=selected / "initial-password.txt",
+                           allowed_ips=allowed_ips)
     except (OSError, ValueError, TypeError, RecursionError, AuthConfigurationError):
         raise AuthConfigurationError(_CONFIG_ERROR) from None

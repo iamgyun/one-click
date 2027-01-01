@@ -54,6 +54,11 @@ def verify_background_bundle(path: Path) -> None:
            or name == 'tkinter' or name.startswith('tkinter.') for name in modules):
         raise RuntimeError('Background package must not include the GUI launcher or browser opener')
     names = {name.replace('\\', '/'): name for name in bundle.toc}
+    local_files = {'auth.json', 'initial-password.txt', 'operator-access.json',
+                   'tls-config.json', 'server-cert.pem', 'server-key.pem',
+                   'certificate-info.txt'}
+    if any(name.rsplit('/', 1)[-1].lower() in local_files for name in names):
+        raise RuntimeError('Bundled executable must not include local credentials, access settings, or TLS material')
     for asset in ['index.html', 'app.css', 'app.js', 'diagnostics.js', 'replay-keys.js',
                   'skull-emblem.png', 'login.html', 'login.js', 'login.css', 'auth-session.js']:
         name = f'ucc_viewer/static/{asset}'

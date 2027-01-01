@@ -288,6 +288,13 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
             else:
                 self.send_json(401, {"error": "운영자 로그인이 필요합니다.", "code": "AUTH_REQUIRED"}, headers)
 
+        def valid_client(self) -> bool:
+            if authentication.allows_client(self.client_address[0]):
+                return True
+            self.requires_auth = False
+            self.send_json(403, {"error": "허용된 운영자 PC에서 접속하세요.", "code": "ACCESS_DENIED"})
+            return False
+
         def valid_host(self) -> bool:
             # Allow the address actually used to reach this socket, not arbitrary domains.
             host_headers = self.headers.get_all("Host", [])
@@ -308,7 +315,7 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
             return True
 
         def do_POST(self) -> None:
-            if not self.valid_host():
+            if not self.valid_client() or not self.valid_host():
                 return
             origin = f"{'https' if secure else 'http'}://{self.headers['Host']}"
             if self.headers.get_all("Origin", []) != [origin]:
@@ -348,7 +355,7 @@ def create_server(source: SQLiteSource, port: int = 0, mode: str = "sqlite",
                 self.send_json(401, {"error": "비밀번호를 확인하세요."})
 
         def do_GET(self) -> None:
-            if not self.valid_host():
+            if not self.valid_client() or not self.valid_host():
                 return
             route = urlsplit(self.path)
             public_routes = {

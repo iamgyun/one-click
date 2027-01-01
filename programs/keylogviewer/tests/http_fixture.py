@@ -7,6 +7,9 @@ from ucc_viewer.server import create_server
 
 
 class AuthenticatedFixture:
+    def allows_client(self, address):
+        return address == "127.0.0.1"
+
     def verify_cookie(self, headers):
         return True
 

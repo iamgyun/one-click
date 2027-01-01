@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import ipaddress
+import json
 import os
 from pathlib import Path
 import socket
@@ -45,6 +46,12 @@ class TLSProvisioningTests(unittest.TestCase):
 
     def key(self):
         return serialization.load_pem_private_key(self.key_path.read_bytes(), password=None)
+
+    def configure_addresses(self, addresses):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        (self.directory / tls.CONFIGURATION_NAME).write_text(
+            json.dumps({"version": 1, "ip_addresses": addresses}), encoding="utf-8"
+        )
 
     def replace_certificate(self, *, before=None, after=None, ca=False, eku=None):
         original = self.certificate()
@@ -94,6 +101,105 @@ class TLSProvisioningTests(unittest.TestCase):
         with patch.object(tls.socket, "getaddrinfo", side_effect=AssertionError("Must not regenerate")):
             tls.create_tls_context(self.directory)
         self.assertEqual(originals, {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.directory.iterdir()})
+
+    def test_explicit_ip_missing_from_hostname_lookup_is_included(self):
+        self.configure_addresses(["198.51.100.20", "198.51.100.21"])
+        tls.create_tls_context(self.directory)
+        san = self.certificate().extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        addresses = set(san.get_values_for_type(x509.IPAddress))
+        self.assertTrue({ipaddress.IPv4Address("198.51.100.20"), ipaddress.IPv4Address("198.51.100.21")}.issubset(addresses))
+        self.assertIn("198.51.100.20", self.info_path.read_text(encoding="utf-8"))
+        self.assert_tls_connection("198.51.100.20")
+        self.assert_tls_connection("198.51.100.22", expect_mismatch=True)
+
+    def test_explicit_ip_works_when_hostname_lookup_fails(self):
+        self.configure_addresses(["198.51.100.20"])
+        with patch.object(tls.socket, "getaddrinfo", side_effect=socket.gaierror("synthetic failure")):
+            tls.create_tls_context(self.directory)
+        self.assert_tls_connection("198.51.100.20")
+
+    def test_configured_certificate_reuse_does_not_depend_on_hostname_lookup(self):
+        self.configure_addresses(["198.51.100.20"])
+        tls.create_tls_context(self.directory)
+        originals = {path: path.read_bytes() for path in self.directory.iterdir()}
+        with patch.object(tls.socket, "getaddrinfo", side_effect=AssertionError("Must not reissue")):
+            tls.create_tls_context(self.directory)
+        self.assertEqual(originals, {path: path.read_bytes() for path in self.directory.iterdir()})
+
+    def test_changed_ip_fails_without_replacing_existing_material(self):
+        self.configure_addresses(["198.51.100.20"])
+        tls.create_tls_context(self.directory)
+        self.configure_addresses(["198.51.100.21"])
+        originals = {path: path.read_bytes() for path in self.directory.iterdir()}
+        with self.assertRaisesRegex(tls.TLSConfigurationError, "접속 IP"):
+            tls.create_tls_context(self.directory)
+        self.assertEqual(originals, {path: path.read_bytes() for path in self.directory.iterdir()})
+
+    def test_explicit_renewal_covers_new_ip_and_changes_public_fingerprint(self):
+        self.configure_addresses(["198.51.100.20"])
+        tls.create_tls_context(self.directory)
+        original_fingerprint = self.certificate().fingerprint(hashes.SHA256())
+        auth_file = self.directory / "auth.json"
+        auth_file.write_bytes(b"unrelated local configuration")
+        self.configure_addresses(["198.51.100.21"])
+        # Reproduce the documented, stopped-server renewal of exactly three files.
+        for path in (self.cert_path, self.key_path, self.info_path):
+            path.unlink()
+        tls.create_tls_context(self.directory)
+        self.assertNotEqual(self.certificate().fingerprint(hashes.SHA256()), original_fingerprint)
+        self.assertEqual(auth_file.read_bytes(), b"unrelated local configuration")
+        self.assert_tls_connection("198.51.100.21")
+        self.assert_tls_connection("198.51.100.20", expect_mismatch=True)
+
+    def test_invalid_configuration_fails_before_creating_tls_files(self):
+        invalid = [
+            {}, [], {"version": True, "ip_addresses": ["192.0.2.1"]},
+            {"version": 2, "ip_addresses": ["192.0.2.1"]},
+            {"version": 1, "ip_addresses": [], "unexpected": True},
+            {"version": 1, "ip_addresses": "192.0.2.1"},
+        ]
+        invalid.extend({"version": 1, "ip_addresses": values} for values in [
+            [], [123], ["192.0.2.1", "192.0.2.1"], ["::1"], ["vm.example"],
+            ["0.0.0.0"], ["224.0.0.1"], ["255.255.255.255"], ["192.0.2.1/24"],
+            [f"192.0.2.{index}" for index in range(1, 34)],
+        ])
+        invalid_bytes = [json.dumps(value).encode("utf-8") for value in invalid]
+        invalid_bytes.extend([
+            b'{"version": 1, "version": 1, "ip_addresses": ["192.0.2.1"]}',
+            b'{"version": 1, "ip_addresses": ["192.0.2.1"], "ip_addresses": ["192.0.2.2"]}',
+            b"{", b"\xff", b" " * (tls.MAX_CONFIGURATION_BYTES + 1),
+        ])
+        for raw in invalid_bytes:
+            with self.subTest(configuration=raw[:80]), tempfile.TemporaryDirectory(prefix="viewer-tls-config-") as temporary:
+                directory = Path(temporary)
+                config_path = directory / tls.CONFIGURATION_NAME
+                config_path.write_bytes(raw)
+                with self.assertRaises(tls.TLSConfigurationError):
+                    tls.create_tls_context(directory)
+                self.assertEqual(list(directory.iterdir()), [config_path])
+                self.assertEqual(config_path.read_bytes(), raw)
+
+    def test_malformed_configuration_does_not_replace_existing_certificate(self):
+        tls.create_tls_context(self.directory)
+        (self.directory / tls.CONFIGURATION_NAME).write_bytes(b"malformed")
+        originals = {path: path.read_bytes() for path in self.directory.iterdir()}
+        with self.assertRaises(tls.TLSConfigurationError):
+            tls.create_tls_context(self.directory)
+        self.assertEqual(originals, {path: path.read_bytes() for path in self.directory.iterdir()})
+
+    def test_utf8_bom_configuration_is_supported(self):
+        self.directory.mkdir()
+        (self.directory / tls.CONFIGURATION_NAME).write_text(
+            '{"version": 1, "ip_addresses": ["198.51.100.20"]}', encoding="utf-8-sig"
+        )
+        tls.create_tls_context(self.directory)
+        self.assert_tls_connection("198.51.100.20")
+
+    def test_configuration_directory_is_rejected(self):
+        (self.directory / tls.CONFIGURATION_NAME).mkdir(parents=True)
+        with self.assertRaises(tls.TLSConfigurationError):
+            tls.create_tls_context(self.directory)
+        self.assertEqual(list(self.directory.iterdir()), [self.directory / tls.CONFIGURATION_NAME])
 
     def test_any_partial_material_fails_without_replacing_it(self):
         for name in (tls.CERTIFICATE_NAME, tls.PRIVATE_KEY_NAME, tls.CERTIFICATE_INFO_NAME):
@@ -175,6 +281,9 @@ class TLSProvisioningTests(unittest.TestCase):
         self.assertFalse(self.directory.exists())
 
     def test_functional_tls_connection_with_explicit_test_trust_and_hostname_verification(self):
+        self.assert_tls_connection("localhost")
+
+    def assert_tls_connection(self, server_hostname, *, expect_mismatch=False):
         server_context = tls.create_tls_context(self.directory)
         client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         client_context.load_verify_locations(cafile=str(self.cert_path))
@@ -204,14 +313,28 @@ class TLSProvisioningTests(unittest.TestCase):
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
                     connection.settimeout(5)
                     connection.connect(listener.getsockname())
-                    with client_context.wrap_socket(connection, server_hostname="localhost") as secured:
-                        secured.sendall(b"ping")
-                        self.assertEqual(secured.recv(4), b"pong")
-                        self.assertIn(secured.version(), {"TLSv1.2", "TLSv1.3"})
+                    if expect_mismatch:
+                        with self.assertRaises(ssl.SSLCertVerificationError):
+                            client_context.wrap_socket(connection, server_hostname=server_hostname)
+                    else:
+                        with client_context.wrap_socket(connection, server_hostname=server_hostname) as secured:
+                            secured.sendall(b"ping")
+                            self.assertEqual(secured.recv(4), b"pong")
+                            self.assertIn(secured.version(), {"TLSv1.2", "TLSv1.3"})
             finally:
                 worker.join(timeout=6)
             self.assertFalse(worker.is_alive())
-            self.assertEqual(outcomes, ["ok"])
+            if expect_mismatch:
+                self.assertEqual(len(outcomes), 1)
+                # Windows may report the verified client's handshake rejection
+                # as a peer reset instead of an SSL alert on the server side.
+                error = outcomes[0]
+                windows_peer_reset = isinstance(error, ConnectionResetError) and (
+                    getattr(error, "winerror", None) == 10054 or error.errno == 10054
+                )
+                self.assertTrue(isinstance(error, ssl.SSLError) or windows_peer_reset, repr(error))
+            else:
+                self.assertEqual(outcomes, ["ok"])
 
 
 if __name__ == "__main__":

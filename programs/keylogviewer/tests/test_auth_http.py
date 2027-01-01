@@ -32,7 +32,7 @@ class AuthHTTPTests(unittest.TestCase):
             connection.execute("INSERT INTO keylogger VALUES ('PRIVATE-ID-CANARY', 'PRIVATE-INPUT-CANARY')")
         self.source = SQLiteContentSource(self.database)
         self.now = [100.0]
-        self.auth = AuthManager(self.credentials, clock=lambda: self.now[0])
+        self.auth = AuthManager(self.credentials, clock=lambda: self.now[0], allowed_ips=["127.0.0.2"])
         self.server = create_server(self.source, auth=self.auth,
             diagnostics=KeyloggerDiagnostics(self.directory / "missing.log"),
             tls_context=create_tls_context(self.directory / "tls"))
@@ -47,8 +47,10 @@ class AuthHTTPTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(timeout=5)
 
-    def request(self, route, method="GET", payload=None, cookie=None, origin=True):
-        connection = HTTPSConnection(*self.server.server_address, context=self.context, timeout=5)
+    def request(self, route, method="GET", payload=None, cookie=None, origin=True,
+                client_ip="127.0.0.1", extra_headers=None):
+        connection = HTTPSConnection(*self.server.server_address, context=self.context, timeout=5,
+                                     source_address=(client_ip, 0))
         headers = {}
         if cookie:
             headers["Cookie"] = cookie
@@ -56,6 +58,7 @@ class AuthHTTPTests(unittest.TestCase):
             headers["Origin"] = self.origin
         if payload is not None:
             headers["Content-Type"] = "application/json"
+        headers.update(extra_headers or {})
         try:
             connection.request(method, route, body=json.dumps(payload) if payload is not None else None, headers=headers)
             response = connection.getresponse()
@@ -135,6 +138,39 @@ class AuthHTTPTests(unittest.TestCase):
     def test_plain_http_is_not_allowed_on_network_interface(self):
         with self.assertRaises(ViewerError):
             create_server(self.source, host="0.0.0.0", auth=self.auth, tls_context=None)
+
+    def test_unlisted_socket_peer_cannot_read_or_logout_even_with_valid_cookie(self):
+        cookie = self.login()
+        attempts = list(self.auth._global_attempts)
+        with patch("ucc_viewer.auth.hashlib.pbkdf2_hmac", side_effect=AssertionError("must not hash")):
+            for route, method, payload in [
+                ("/login", "GET", None), ("/", "GET", None),
+                ("/api/config", "GET", None), ("/api/snapshot", "GET", None),
+                ("/api/events", "GET", None), ("/api/diagnostics", "GET", None),
+                ("/api/login", "POST", {"password": self.password}),
+                ("/api/logout", "POST", None),
+            ]:
+                with self.subTest(route=route):
+                    status, headers, body = self.request(route, method, payload, cookie=cookie,
+                        client_ip="127.0.0.3", extra_headers={
+                            "X-Forwarded-For": "127.0.0.1", "Forwarded": "for=127.0.0.1"})
+                    self.assertEqual(status, 403)
+                    self.assertEqual(json.loads(body)["code"], "ACCESS_DENIED")
+                    self.assertNotIn(b"PRIVATE-", body)
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(list(self.auth._global_attempts), attempts)
+        self.assertNotIn("127.0.0.3", self.auth._attempts_by_ip)
+        self.assertTrue(self.auth.verify_cookie([cookie]))
+
+    def test_other_allowed_socket_peer_keeps_its_own_login_budget(self):
+        for _ in range(5):
+            self.assertEqual(self.request("/api/login", "POST", {"password": "wrong-synthetic-password"})[0], 401)
+        self.assertEqual(self.request("/api/login", "POST", {"password": self.password})[0], 429)
+        status, headers, body = self.request("/api/login", "POST", {"password": self.password}, client_ip="127.0.0.2")
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"].split(";", 1)[0]
+        self.assertEqual(json.loads(body)["expires_in"], 600)
+        self.assertIn(b"PRIVATE-INPUT-CANARY", self.request("/api/snapshot", cookie=cookie, client_ip="127.0.0.2")[2])
 
 
 if __name__ == "__main__":

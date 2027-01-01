@@ -6,6 +6,8 @@ Windows에서는 별도 Python 설치가 필요 없는 `HackerMonitor.exe`도 �
 
 소스와 데모 실행도 HTTPS 및 운영자 고정 비밀번호를 사용합니다. 먼저 [인증 설정과 인증서 확인 절차](../README.md#운영자-인증과-인증서)를 따라 `auth.json` 또는 최초 설정용 `initial-password.txt`를 준비하세요. Windows 기본 폴더는 `%LOCALAPPDATA%\HackerMonitor`이며 해당 환경변수가 없는 소스 실행 환경에서는 `~/AppData/Local/HackerMonitor`입니다. 참가자에게 이 운영자 화면이나 비밀번호를 제공하지 않습니다.
 
+원격 접속에는 같은 설정 폴더의 `operator-access.json`에 운영자 PC의 IPv4를 등록해야 합니다. 없으면 `127.0.0.1`만 허용합니다. 원격 주소는 최대 5개이며 각 IP의 로그인 한도는 성공·실패 모두 60초간 5회입니다. 허용되지 않은 주소는 화면과 API에서 `403`으로 차단되고 로그인 한도를 소진하지 않습니다. NAT·프록시 출발지 IP가 같으면 한도를 공유합니다.
+
 ## VM의 test.db 연결
 
 이 저장소에서는 먼저 `cd programs/keylogviewer`로 이동합니다. VM으로 소스만 복사했다면 `ucc_viewer` 폴더의 **상위 폴더**에서 아래 명령을 실행합니다.
@@ -146,4 +148,4 @@ python -m unittest discover -s tests -p "test_*.py" -v
 node --test tests/test_replay_keys.cjs tests/test_diagnostics.cjs tests/test_auth_ui.cjs
 ```
 
-Python 테스트 131개와 Node 테스트 68개(키 재생 44개·진단 13개·인증 UI 11개)가 통과했습니다. UPDATE·본문 교체 감지, 키 동작 재생, 읽기 전용 연결, 진단, 인증과 TLS를 검증합니다. Node는 개발 테스트용으로만 사용하며 VM에서 도구 실행 시에는 필요하지 않습니다. EXE 검증 범위는 [상위 README](../README.md#수정-exe-확인-범위)에 기록했습니다.
+Python 테스트 148개와 Node 테스트 68개(키 재생 44개·진단 13개·인증 UI 11개)가 통과했습니다. UPDATE·본문 교체 감지, 키 동작 재생, 읽기 전용 연결, 진단, 인증과 TLS를 검증합니다. Node는 개발 테스트용으로만 사용하며 VM에서 도구 실행 시에는 필요하지 않습니다. EXE 검증 범위는 [상위 README](../README.md#수정-exe-확인-범위)에 기록했습니다.

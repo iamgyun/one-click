@@ -103,6 +103,8 @@ class AuthTests(unittest.TestCase):
         self.assertFalse(restarted.verify_cookie(self.cookies(token)))
 
     def test_sessions_store_only_hashes_and_evict_oldest_after_eight(self):
+        self.manager = AuthManager(self.credentials, clock=self.clock,
+                                   allowed_ips=["127.0.0.2", "127.0.0.3"])
         tokens = [self.login(f"127.0.0.{1 + index // 4}") for index in range(9)]
         self.assertEqual(len(self.manager._sessions), 8)
         self.assertTrue(all(isinstance(key, bytes) and len(key) == 32 for key in self.manager._sessions))
@@ -163,20 +165,44 @@ class AuthTests(unittest.TestCase):
         self.clock.value += 0.001
         self.assertEqual(self.manager.login("", "127.0.0.1"), (401, None))
 
-    def test_global_limit_and_per_ip_state_remain_bounded(self):
-        for index in range(100):
-            expected = 401 if index < 30 else 429
-            self.assertEqual(self.manager.login("", f"10.0.0.{index + 1}"), (expected, None))
+    def test_other_allowed_clients_cannot_exhaust_operators_remaining_budget(self):
+        addresses = [f"192.0.2.{index}" for index in range(1, 6)]
+        self.manager = AuthManager(self.credentials, clock=self.clock, allowed_ips=addresses)
+        for address in ["127.0.0.1", *addresses[:-1]]:
+            for _ in range(5):
+                self.assertEqual(self.manager.login("", address), (401, None))
+            self.assertEqual(self.manager.login(PASSWORD, address), (429, None))
+        self.assertEqual(len(self.manager._global_attempts), 25)
+        for _ in range(5):
+            self.assertEqual(self.manager.login(PASSWORD, addresses[-1])[0], 200)
         self.assertEqual(len(self.manager._global_attempts), 30)
-        self.assertEqual(len(self.manager._attempts_by_ip), 30)
+        self.assertEqual(len(self.manager._attempts_by_ip), 6)
+        self.assertEqual(self.manager.login(PASSWORD, addresses[-1]), (429, None))
         self.clock.value += 60
-        self.assertEqual(self.manager.login("", "10.0.1.1"), (401, None))
+        self.assertEqual(self.manager.login(PASSWORD, addresses[-1])[0], 200)
         self.assertEqual(len(self.manager._attempts_by_ip), 1)
 
-    def test_ipv6_equivalent_addresses_share_rate_limit(self):
-        for _ in range(5):
-            self.manager.login("", "2001:0db8:0000:0000:0000:0000:0000:0001")
-        self.assertEqual(self.manager.login("", "2001:db8::1"), (429, None))
+    def test_unlisted_or_invalid_peers_never_consume_budget_or_hash_passwords(self):
+        addresses = [f"192.0.2.{index}" for index in range(1, 101)]
+        addresses += ["127.0.0.2", "::1", "::ffff:127.0.0.1", "2001:db8::1", "localhost",
+                      "127.0.0.1/32", "127.0.0.1 ", "", None, 2130706433]
+        with patch("ucc_viewer.auth.hashlib.pbkdf2_hmac", side_effect=AssertionError("must not hash")):
+            for address in addresses:
+                with self.subTest(address=address):
+                    self.assertFalse(self.manager.allows_client(address))
+                    self.assertEqual(self.manager.login(PASSWORD, address), (403, None))
+        self.assertEqual(len(self.manager._global_attempts), 0)
+        self.assertEqual(self.manager._attempts_by_ip, {})
+        self.assertEqual(self.manager._sessions, {})
+        self.login()
+
+    def test_constructor_rejects_access_lists_that_could_exhaust_another_peers_budget(self):
+        invalid = [None, "192.0.2.1", [f"192.0.2.{index}" for index in range(1, 7)],
+                   ["192.0.2.1", "192.0.2.1"], ["127.0.0.1"], ["0.0.0.0"],
+                   ["224.0.0.1"], ["255.255.255.255"], ["192.0.2.0/24"], ["::1"], [123]]
+        for allowed_ips in invalid:
+            with self.subTest(allowed_ips=allowed_ips), self.assertRaises(ValueError):
+                AuthManager(self.credentials, allowed_ips=allowed_ips)
 
     def test_concurrent_attempts_cannot_exceed_per_ip_budget(self):
         with ThreadPoolExecutor(max_workers=12) as pool:
@@ -316,6 +342,8 @@ class AuthBootstrapTests(unittest.TestCase):
                 return super().read(size)
 
         def fake_open(path, *args, **kwargs):
+            if path == self.directory / "operator-access.json":
+                raise FileNotFoundError()
             if path == self.config:
                 raise FileNotFoundError()
             if path == self.initial:
@@ -327,6 +355,60 @@ class AuthBootstrapTests(unittest.TestCase):
                 load_auth(self.directory)
         self.assertEqual(reads, [1024])
 
+    def test_missing_access_file_allows_only_loopback_without_changing_credentials(self):
+        self.initial.write_text(PASSWORD, encoding="utf-8")
+        manager = load_auth(self.directory)
+        original = self.config.read_bytes()
+        self.assertTrue(manager.allows_client("127.0.0.1"))
+        self.assertEqual(manager.login(PASSWORD, "192.0.2.10"), (403, None))
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertFalse((self.directory / "operator-access.json").exists())
+
+    def test_access_file_admits_only_named_ipv4_and_changes_apply_on_restart(self):
+        self.initial.write_text(PASSWORD, encoding="utf-8")
+        access = self.directory / "operator-access.json"
+        access.write_text(json.dumps({"version": 1, "allowed_ips": ["192.0.2.10"]}), encoding="utf-8-sig")
+        manager = load_auth(self.directory)
+        original = self.config.read_bytes()
+        self.assertTrue(manager.allows_client("127.0.0.1"))
+        self.assertEqual(manager.login(PASSWORD, "192.0.2.10")[0], 200)
+        access.write_text(json.dumps({"version": 1, "allowed_ips": ["192.0.2.11"]}), encoding="utf-8")
+        self.assertTrue(manager.allows_client("192.0.2.10"))
+        restarted = load_auth(self.directory)
+        self.assertFalse(restarted.allows_client("192.0.2.10"))
+        self.assertEqual(restarted.login(PASSWORD, "192.0.2.11")[0], 200)
+        self.assertEqual(self.config.read_bytes(), original)
+
+    def test_invalid_access_file_fails_closed_before_credential_bootstrap(self):
+        access = self.directory / "operator-access.json"
+        self.initial.write_text(PASSWORD, encoding="utf-8")
+        cases = [b"", b"x" * 5000, b"[]", b'{"version":1,"allowed_ips":[],"extra":true}',
+                 b'{"version":1,"version":1,"allowed_ips":[]}',
+                 b'{"version":true,"allowed_ips":[]}',
+                 b'{"version":1,"allowed_ips":"192.0.2.10"}',
+                 b'{"version":1,"allowed_ips":["PRIVATE-CONFIG-CANARY"]}',
+                 b'{"version":1,"allowed_ips":["192.0.2.10","192.0.2.10"]}',
+                 json.dumps({"version": 1, "allowed_ips": [f"192.0.2.{i}" for i in range(1, 7)]}).encode(),
+                 b"[" * 2000 + b"]" * 2000]
+        for raw in cases:
+            with self.subTest(raw=raw[:60]):
+                access.write_bytes(raw)
+                with self.assertRaises(AuthConfigurationError) as caught:
+                    load_auth(self.directory)
+                self.assertEqual(str(caught.exception), "운영자 인증 설정을 읽거나 준비할 수 없습니다.")
+                self.assertEqual(access.read_bytes(), raw)
+                self.assertFalse(self.config.exists())
+                self.assertEqual(self.initial.read_text(encoding="utf-8"), PASSWORD)
+
+    def test_access_file_rejects_symbolic_links(self):
+        self.initial.write_text(PASSWORD, encoding="utf-8")
+        target = self.directory / "operator-access.json"
+        original_is_symlink = Path.is_symlink
+        with patch.object(Path, "is_symlink", lambda path: path == target or original_is_symlink(path)):
+            with self.assertRaises(AuthConfigurationError):
+                load_auth(self.directory)
+        self.assertFalse(self.config.exists())
+
     def test_configuration_read_is_bounded(self):
         sizes = []
 
@@ -335,7 +417,30 @@ class AuthBootstrapTests(unittest.TestCase):
                 sizes.append(size)
                 return super().read(size)
 
-        with patch.object(Path, "open", return_value=BoundedConfig(b"x" * 10000)):
+        def fake_open(path, *args, **kwargs):
+            if path == self.directory / "operator-access.json":
+                raise FileNotFoundError()
+            self.assertEqual(path, self.config)
+            return BoundedConfig(b"x" * 10000)
+
+        with patch.object(Path, "open", fake_open):
+            with self.assertRaises(AuthConfigurationError):
+                load_auth(self.directory)
+        self.assertEqual(sizes, [4097])
+
+    def test_access_file_read_is_bounded_before_other_files_are_opened(self):
+        sizes = []
+
+        class BoundedConfig(io.BytesIO):
+            def read(self, size=-1):
+                sizes.append(size)
+                return super().read(size)
+
+        def fake_open(path, *args, **kwargs):
+            self.assertEqual(path, self.directory / "operator-access.json")
+            return BoundedConfig(b"x" * 10000)
+
+        with patch.object(Path, "open", fake_open):
             with self.assertRaises(AuthConfigurationError):
                 load_auth(self.directory)
         self.assertEqual(sizes, [4097])
