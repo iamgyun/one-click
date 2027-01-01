@@ -575,20 +575,30 @@ const game = {
   lease_id: '22222222-2222-4222-8222-222222222222',
   contract_version: 'incident-response.v1',
 };
+const nextGame = {
+  ...game,
+  session_id: '44444444-4444-4444-8444-444444444444',
+  lease_id: '33333333-3333-4333-8333-333333333333',
+};
+const submission = {
+  ...game, status: 'submitted', ending_id: 'END_02', ending_stage_id: '30',
+  score: { account_protection: 50, ransomware_response: 40, total: 90, max: 100 },
+};
+const summary = { total: 90, max: 100, endingId: 'END_02' };
 const answersPath = `/api/session/answers?session_id=${game.session_id}`;
 const pairingPath = '/api/session/answer-pairings';
 const pairing = {
   ...game, pairing_code: '7K2MX9Q4RC6D', pairing_expires_at: new Date(start + 42000).toISOString(),
 };
 
-function gameRoutes() {
+function gameRoutes(identity = game) {
   return {
     '/api/availability': active,
     '/api/session/current': () => ({
-      session: { ...currentSession(300).session, ...game },
+      session: { ...currentSession(300).session, ...identity },
       server_time: new Date(Date.now() + 37000).toISOString(),
     }),
-    [answersPath]: { submission: null },
+    [`/api/session/answers?session_id=${identity.session_id}`]: { submission: null },
   };
 }
 
@@ -620,6 +630,30 @@ test('pairing requires a manual request, ignores duplicate clicks and expires on
   assert.equal(app.state.pairing.seconds, 50);
 });
 
+for (const recovery of ['same session', 'different session', 'expired code']) {
+  test(`a temporary current outage preserves only an unexpired code for its owner (${recovery})`, async t => {
+    const routes = gameRoutes();
+    const expiresAt = recovery === 'expired code' ? pairing.pairing_expires_at : new Date(start + 57000).toISOString();
+    const issue = t.mock.fn(() => Response.json({ ...pairing, pairing_expires_at: expiresAt }, { status: 201 }));
+    routes[pairingPath] = issue;
+    const app = await mountSession(t, routes);
+    await app.confirm();
+    await act(async () => app.state.pairing.issue());
+    assert.equal(app.state.pairing.code, pairing.pairing_code);
+    routes['/api/session/current'] = () => new Response(null, { status: 503 });
+    await app.tick(4000);
+    assert.equal(app.state.phase, 'serviceUnavailable');
+    assert.equal(app.state.pairing.code, null);
+    Object.assign(routes, gameRoutes(recovery === 'different session' ? nextGame : game));
+    await app.tick(4000);
+    if (recovery === 'different session') await app.confirm();
+    assert.equal(app.state.desktopAllowed, true);
+    assert.equal(app.state.pairing.code, recovery === 'same session' ? pairing.pairing_code : null);
+    if (recovery === 'same session') assert.equal(app.state.pairing.seconds, 12);
+    assert.equal(issue.mock.callCount(), 1);
+  });
+}
+
 test('answer outages are not empty submissions and confirmed submissions stop polling without ending the VM', async t => {
   const routes = gameRoutes();
   const lookup = t.mock.fn(() => new Response(null, { status: 503 }));
@@ -632,9 +666,12 @@ test('answer outages are not empty submissions and confirmed submissions stop po
   lookup.mock.mockImplementation(() => ({ submission: null }));
   await app.tick(4000);
   assert.equal(app.state.pairing.status, 'not_submitted');
-  lookup.mock.mockImplementation(() => ({ submission: { ...game, status: 'submitted' } }));
+  assert.equal(app.state.pairing.summary, null);
+  // The EXE may lose the POST response. Only the owner's GET receipt reaches this tab.
+  lookup.mock.mockImplementation(() => ({ submission }));
   await app.tick(4000);
   assert.equal(app.state.pairing.status, 'submitted');
+  assert.deepEqual(app.state.pairing.summary, summary);
   await app.tick(8000);
   assert.equal(lookup.mock.callCount(), 3);
   assert.equal(app.state.desktopAllowed, true);
@@ -653,15 +690,11 @@ for (const change of ['tab replacement', 'lease change', 'session end', 'confirm
       await act(async () => app.state.onDesktopReplaced(game.lease_id));
       await app.connect();
     } else if (change === 'confirmed submission') {
-      routes[answersPath] = { submission: { ...game, status: 'submitted' } };
+      routes[answersPath] = { submission };
       await app.tick(4000);
       assert.equal(app.state.pairing.status, 'submitted');
     } else if (change === 'lease change') {
-      const current = routes['/api/session/current']();
-      current.session.lease_id = '33333333-3333-4333-8333-333333333333';
-      current.session.session_id = '44444444-4444-4444-8444-444444444444';
-      routes['/api/session/current'] = current;
-      routes[`/api/session/answers?session_id=${current.session.session_id}`] = { submission: null };
+      Object.assign(routes, gameRoutes(nextGame));
       await app.tick(4000);
       await app.confirm();
     } else {
@@ -675,6 +708,7 @@ for (const change of ['tab replacement', 'lease change', 'session end', 'confirm
       };
       await app.end();
       assert.equal(app.state.resultSubmission, 'not_submitted');
+      assert.equal(app.state.resultSummary, null);
     }
     await act(async () => pending.resolve(Response.json(pairing, { status: 201 })));
     assert.equal(app.state.pairing.code, null);
@@ -684,7 +718,6 @@ for (const change of ['tab replacement', 'lease change', 'session end', 'confirm
 
 test('manual end preserves a confirmed submission even when VM restoration fails', async t => {
   const routes = gameRoutes();
-  const submission = { ...game, status: 'submitted' };
   routes[answersPath] = { submission };
   routes['/api/session/end'] = () => {
     routes['/api/availability'] = { state: 'RESETTING', available: false };
@@ -703,7 +736,64 @@ test('manual end preserves a confirmed submission even when VM restoration fails
   await app.tick(4000);
   assert.equal(app.state.phase, 'resultResetFailed');
   assert.equal(app.state.resultSubmission, 'submitted');
+  assert.deepEqual(app.state.resultSummary, summary);
   assert.equal(app.state.canBegin, false);
+});
+
+test('a lost second start can recover its preparation timeout instead of showing the first score', async t => {
+  const routes = gameRoutes();
+  routes[answersPath] = { submission };
+  routes['/api/session/end'] = () => {
+    routes['/api/availability'] = ready;
+    routes['/api/session/current'] = { session: null };
+    return new Response(null, { status: 204 });
+  };
+  routes['/api/session/result'] = {
+    result: { ...game, status: 'completed', reason: 'USER_ENDED', answer_status: 'submitted', game_result: submission },
+  };
+  const app = await mountSession(t, routes);
+  await app.confirm();
+  await app.end();
+  assert.equal(app.state.phase, 'resultSaved');
+  assert.deepEqual(app.state.resultSummary, summary);
+  const firstResult = routes['/api/session/result'];
+
+  const keys = [];
+  routes['/api/session/start'] = ({ headers }) => {
+    keys.push(headers['Idempotency-Key']);
+    routes['/api/availability'] = { state: 'PREPARING', available: false };
+    routes['/api/session/current'] = () => { throw new TypeError('Network offline'); };
+    throw new TypeError('202 response lost');
+  };
+  await app.confirm();
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'serviceUnavailable');
+  assert.equal(app.state.resultSummary, null);
+  routes['/api/availability'] = ready;
+  routes['/api/session/current'] = { session: null };
+  routes['/api/session/result'] = {
+    result: {
+      ...nextGame, status: 'interrupted', reason: 'PREPARATION_TIMEOUT',
+      answer_status: 'not_submitted', game_result: null,
+    },
+  };
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'preparationFailed');
+  assert.equal(app.state.failure, null);
+  assert.equal(app.state.canBegin, true);
+  assert.equal(app.state.resultSubmission, 'not_submitted');
+  assert.equal(app.state.resultSummary, null);
+  const secondResult = routes['/api/session/result'];
+  routes['/api/session/result'] = firstResult;
+  await app.tick(4000);
+  assert.equal(app.state.resultSummary, null);
+  assert.equal(app.state.resultSubmission, null);
+  routes['/api/session/result'] = secondResult;
+  await app.tick(4000);
+  assert.equal(app.state.phase, 'preparationFailed');
+  await app.confirm();
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
 });
 
 test('a submission conflict rechecks the receipt and supersedes an older empty lookup', async t => {
@@ -722,7 +812,7 @@ test('a submission conflict rechecks the receipt and supersedes an older empty l
   assert.equal(app.state.pairing.status, 'checking');
   await act(async () => app.state.pairing.issue());
   assert.equal(issue.mock.callCount(), 1);
-  await act(async () => latest.resolve({ submission: { ...game, status: 'submitted' } }));
+  await act(async () => latest.resolve({ submission }));
   assert.equal(app.state.pairing.status, 'submitted');
 });
 
@@ -735,7 +825,7 @@ test('an expired session can confirm its own answers when another participant al
   await app.tick(4000);
   const result = {
     ...game, status: 'completed', reason: 'SESSION_EXPIRED', answer_status: 'submitted',
-    game_result: { ...game, status: 'submitted' },
+    game_result: submission,
   };
   routes['/api/session/result'] = { result };
   routes['/api/availability'] = active;
@@ -743,13 +833,15 @@ test('an expired session can confirm its own answers when another participant al
   assert.equal(app.state.phase, 'busy');
   assert.equal(app.state.canBegin, false);
   assert.equal(app.state.resultSubmission, 'submitted');
+  assert.deepEqual(app.state.resultSummary, summary);
   assert.equal(app.state.resultReason, 'SESSION_EXPIRED');
   const other = { ...game, lease_id: 'other' };
   routes['/api/session/result'] = {
-    result: { ...result, ...other, game_result: { ...other, status: 'submitted' } },
+    result: { ...result, ...other, game_result: { ...submission, ...other } },
   };
   await app.tick(4000);
   assert.equal(app.state.resultSubmission, null);
+  assert.equal(app.state.resultSummary, null);
 });
 
 test('lost issuance clears the old code, rate limiting does not retry or cancel a valid one', async t => {

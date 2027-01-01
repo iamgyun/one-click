@@ -22,16 +22,16 @@ function useSessionResult(scope) {
       try {
         const { supported, result } = await fetchResult();
         if (cancelled) return;
-        const submission = resultAnswerStatus(result);
-        // The EXE owns the detailed result. Keep only the fields needed for restart and end feedback.
-        const summary = result && {
+        const receipt = resultAnswerStatus(result);
+        // Keep the server's summary, not the participant's individual answers.
+        const sessionResult = result && {
           session_id: result.session_id, lease_id: result.lease_id, status: result.status, reason: result.reason,
         };
-        if (result && ('answer_status' in result || 'game_result' in result) && !submission &&
+        if (result && ('answer_status' in result || 'game_result' in result) && !receipt &&
             result.status !== 'reset_failed') {
           throw new Error('Inconsistent session result');
         }
-        setResponse({ scope, result: summary, submission });
+        setResponse({ scope, result: sessionResult, receipt });
         if (!supported) return;
       } catch {
         if (cancelled) return;
@@ -167,8 +167,8 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   const busy = !session && (state === 'ACTIVE' || state === 'PREPARING');
   const showResult = !serviceStatus && !operation &&
     (state === 'ERROR' || (state === 'READY' && !session) || (busy && lastSession));
-  const { result, resultFailed, submission } = useSessionResult(showResult ? state : null);
-  const differentSession = submission && lastSession?.lease_id &&
+  const { result, resultFailed, receipt } = useSessionResult(showResult ? state : null);
+  const differentSession = receipt && lastSession?.lease_id &&
     (lastSession.session_id !== result.session_id || lastSession.lease_id !== result.lease_id);
   // null means no previous result. undefined means the result is still unknown.
   const resultLeaseId = result === null ? null : result?.lease_id;
@@ -177,9 +177,13 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
     // A lost start can finish before we ever observe PREPARING or ACTIVE.
     if (!resultLeaseId || pending?.previousLeaseId === undefined) return;
     if (pending.previousLeaseId === resultLeaseId) return;
+    // Only the owner's result for a new lease can replace the pre-start reference.
+    if (receipt && (!lastSession?.lease_id || lastSession.lease_id === pending.previousLeaseId)) {
+      setLastSession(result);
+    }
     startRequest.current = null;
     setFailure(current => current === 'startFailed' ? null : current);
-  }, [resultLeaseId]);
+  }, [resultLeaseId, receipt, result, lastSession]);
 
   const phase = serviceStatus ?? operation ?? experiencePhase({
     availability, session, remaining, endedLeaseId, lastSessionStatus,
@@ -192,7 +196,9 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
     (desktopReplaced || session.lease_id !== desktop?.leaseId);
   const desktopAllowed = phase === 'active' && !needsConsent && !needsConnection;
   const canBegin = canStart(phase, availability);
-  const pairing = useAnswerPairing(desktopAllowed ? session : null, csrfToken, now + serverOffset, remaining);
+  // Pause on a failed current poll without forgetting this tab's unexpired code.
+  const paused = Boolean(serviceStatus && ticking && !operation && !desktopReplaced && desktop?.leaseId === session.lease_id);
+  const pairing = useAnswerPairing(desktopAllowed || paused ? session : null, paused ? null : csrfToken, now + serverOffset, remaining);
 
   useEffect(() => saveRestoringStatus(phase), [phase]);
 
@@ -301,7 +307,8 @@ export default function useSession({ requiresRecordingConsent = true } = {}) {
   return {
     phase, remaining, csrfToken, canBegin, needsConsent, needsConnection, desktopAllowed,
     leaseId: session?.lease_id, desktopReplaced, onDesktopReplaced,
-    pairing, resultSubmission: differentSession ? null : submission ?? null, resultReason: result?.reason,
+    pairing, resultSubmission: differentSession ? null : receipt?.status ?? null,
+    resultSummary: differentSession ? null : receipt?.summary ?? null, resultReason: differentSession ? null : result?.reason,
     failure: serviceStatus ? null : failure,
     restarting: canBegin && Boolean(lastSession || result),
     confirmConsent,

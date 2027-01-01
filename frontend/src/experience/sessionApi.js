@@ -73,6 +73,7 @@ export async function fetchResult() {
 }
 
 export const ANSWER_CONTRACT = 'incident-response.v1';
+const ENDING_STAGES = { END_01: '29', END_02: '30', END_03: '31', END_04: '32', END_05: '33' };
 
 function validId(value) {
   return typeof value === 'string' && value.trim().length > 0;
@@ -112,11 +113,25 @@ export async function issueAnswerCode(session) {
   return { code, expiresAt };
 }
 
+// The server determines the ending separately from the total. Never infer one from the other.
+function answerSummary({ score, ending_id: endingId, ending_stage_id: stage, source }) {
+  const { total, max, account_protection: account, ransomware_response: response } = score ?? {};
+  if (max !== 100 || !Number.isInteger(total) || total < 0 || total > max || total % 10 !== 0) return null;
+  if (typeof endingId !== 'string' || !Object.hasOwn(ENDING_STAGES, endingId)) return null;
+  if (stage !== undefined && stage !== ENDING_STAGES[endingId]) return null;
+  if (source !== undefined && source !== 'guide_choices') return null;
+  if (account !== undefined || response !== undefined) {
+    const valid = [account, response].every(n => Number.isInteger(n) && n >= 0 && n <= 50 && n % 10 === 0);
+    if (!valid || account + response !== total) return null;
+  }
+  return { total, max, endingId };
+}
+
 // Missing or mismatched receipts must never be treated as an explicit non-submission.
 function answerStatus(submission, sessionId, leaseId) {
-  if (submission === null) return 'not_submitted';
+  if (submission === null) return { status: 'not_submitted', summary: null };
   if (submission?.status === 'submitted' && sameAnswerSession(submission, sessionId, leaseId)) {
-    return 'submitted';
+    return { status: 'submitted', summary: answerSummary(submission) };
   }
   return null;
 }
@@ -125,15 +140,15 @@ export async function fetchAnswerStatus(session) {
   requireAnswerSession(session);
   const { sessionId, leaseId } = session;
   const { submission } = await request(`/api/session/answers?session_id=${encodeURIComponent(sessionId)}`);
-  const status = answerStatus(submission, sessionId, leaseId);
-  if (!status) throw new Error('Invalid submission response');
-  return status;
+  const receipt = answerStatus(submission, sessionId, leaseId);
+  if (!receipt) throw new Error('Invalid submission response');
+  return receipt;
 }
 
 export function resultAnswerStatus(result) {
   if (!validId(result?.session_id) || !validId(result.lease_id) || result.scoring_pending) return null;
-  const status = answerStatus(result.game_result, result.session_id, result.lease_id);
-  if (!status || result.answer_status !== status) return null;
-  const restored = status === 'submitted' ? 'completed' : 'interrupted';
-  return result.status === restored || result.status === 'reset_failed' ? status : null;
+  const receipt = answerStatus(result.game_result, result.session_id, result.lease_id);
+  if (!receipt || result.answer_status !== receipt.status) return null;
+  const restored = receipt.status === 'submitted' ? 'completed' : 'interrupted';
+  return result.status === restored || result.status === 'reset_failed' ? receipt : null;
 }

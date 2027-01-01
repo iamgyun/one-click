@@ -11,40 +11,47 @@ function issueError(code) {
   return 'issueFailed';
 }
 
-// The VM receives the submission token. This tab only needs a short-lived code
-// and a yes/no receipt, independent of desktop and lifecycle polling.
+// Only this tab holds its short-lived code. The VM keeps the submission token.
 export default function useAnswerPairing(session, csrfToken, serverNow, remaining) {
   const { session_id: sessionId, lease_id: leaseId, contract_version: contractVersion } = session ?? {};
-  const enabled = Boolean(sessionId && leaseId && csrfToken && contractVersion === ANSWER_CONTRACT);
+  const supported = Boolean(sessionId && leaseId && contractVersion === ANSWER_CONTRACT);
+  const enabled = supported && Boolean(csrfToken);
   const owner = useRef(null);
   const [state, setState] = useState(initial);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!supported) {
       setState(initial);
       return;
     }
+    // A transient outage hides the code. Never reuse a grant across owners or
+    // after an in-flight reissue whose outcome is unknown.
+    setState(previous => {
+      const sameOwner = previous.sessionId === sessionId && previous.leaseId === leaseId;
+      const grant = sameOwner && !previous.issuing ? previous.grant : null;
+      return { ...initial, sessionId, leaseId, grant, expired: sameOwner && previous.expired };
+    });
+    if (!enabled) return;
     const scope = { sessionId, leaseId, contractVersion, csrfToken, verifying: false };
     owner.current = scope;
-    setState({ ...initial, leaseId });
     let timer;
 
     async function poll() {
       const verifying = scope.verifying;
-      let status;
+      let receipt;
       try {
-        status = await fetchAnswerStatus(scope);
+        receipt = await fetchAnswerStatus(scope);
       } catch {
-        status = 'unavailable';
+        receipt = { status: 'unavailable' };
       }
       if (owner.current !== scope || verifying !== scope.verifying) return;
-      if (status === 'submitted') {
+      if (receipt.status === 'submitted') {
         // A late issue response must never bring back an already consumed code.
         owner.current = null;
-        setState({ ...initial, leaseId, status });
+        setState({ ...initial, sessionId, leaseId, ...receipt });
         return;
       }
-      if (verifying) status = 'unavailable';
+      const status = verifying ? 'unavailable' : receipt.status;
       setState(current => current.status === status ? current : { ...current, status });
       timer = window.setTimeout(poll, 4000);
     }
@@ -60,9 +67,9 @@ export default function useAnswerPairing(session, csrfToken, serverNow, remainin
       owner.current = null;
       window.clearTimeout(timer);
     };
-  }, [enabled, sessionId, leaseId, contractVersion, csrfToken]);
+  }, [supported, enabled, sessionId, leaseId, contractVersion, csrfToken]);
 
-  const current = enabled && state.leaseId === leaseId ? state : initial;
+  const current = enabled && state.sessionId === sessionId && state.leaseId === leaseId ? state : initial;
   const { grant, issuing, error, expired } = current;
   const seconds = grant ? Math.min(120, remaining, remainingSeconds(grant.expiresAt, serverNow)) : 0;
 
@@ -85,7 +92,7 @@ export default function useAnswerPairing(session, csrfToken, serverNow, remainin
     } catch (cause) {
       if (owner.current !== scope) return;
       if (cause.code === 'RESULT_ALREADY_SUBMITTED') {
-        setState({ ...initial, leaseId });
+        setState({ ...initial, sessionId, leaseId });
         scope.verifySubmission();
         return;
       }
@@ -102,7 +109,8 @@ export default function useAnswerPairing(session, csrfToken, serverNow, remainin
 
   return {
     status: enabled ? current.status : 'unsupported', issuing, issue, error,
-    code: seconds > 0 && !issuing ? grant.code : null, seconds,
+    summary: current.summary ?? null,
+    code: seconds > 0 && !issuing && current.status === 'not_submitted' ? grant.code : null, seconds,
     expired, reissue: Boolean(grant || expired || error),
   };
 }

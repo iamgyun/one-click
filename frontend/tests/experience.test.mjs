@@ -97,6 +97,22 @@ test('Korean and English provide state labels, next steps and touch instructions
   }
 });
 
+test('both result pages include navigation and safety guidance in each language', () => {
+  for (const { experience: { result } } of Object.values(translations)) {
+    const { guide, showGuide, backToResult } = result;
+    for (const label of [showGuide, backToResult, guide.title, guide.prevent, guide.respond, guide.report]) {
+      assert.match(label, /\S/);
+    }
+    assert.notEqual(showGuide, backToResult);
+    assert.match(guide.helpline, /\b118\b/);
+    for (const topic of [guide.keylogger, guide.ransomware]) {
+      assert.match(topic.title, /\S/);
+      assert.match(topic.prevent, /\S/);
+      assert.match(topic.respond, /\S/);
+    }
+  }
+});
+
 test('the 1024×768 desktop fits a 1280×720 window and adapts to toolbar and resolution changes', t => {
   const canvas = { width: 1024, height: 768 };
   const toolbar = { offsetHeight: 52 };
