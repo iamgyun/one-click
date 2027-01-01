@@ -7,7 +7,7 @@
 [공통 미션 #9](https://github.com/taehyeon-git/one-click/issues/9)에 따라 가상 논문 확인과 입력 유출 체험, 계정 보호, 옆방의 논문 잠금, 대응과 복원, 제출과 결과 순서로 진행한다. 계정 보호 퀴즈는 11~15번, 랜섬웨어 대응 퀴즈는 18·22·23·25·26번이다. 각 영역은 50점이다.
 
 - 01에서 제공된 가상 논문을 확인한다. 05에서 인터넷이 없으면 검색을 생략할 수 있다.
-- 01에서 앱에 내장된 가상 원고를 읽는다. 16의 버튼으로 가상 파일 잠금을 시작하고 17에서 검은 앱 배경과 잠금 미리보기를 확인한다. 실제 파일과 Windows 배경은 그대로다.
+- 16에서 별도 RansomwareDemo.exe의 가상 잠금을 시작하고 창을 최소화한다. 17에서 가상 report.txt의 잠금 미리보기를 확인한다. 18에서는 실제 소품의 상태와 별개로 극 중 원고가 잠긴 상황을 가정한다.
 - 백업을 선택한 정답 화면에는 전체 복구 비율과 유출 위험을 함께 표시한다. 지불 결과는 19~21의 가상 분기다. 24에서는 경고를 중복 표시하지 않는다.
 - 22에서 유선망, 와이파이, 실험용 외장 저장장치, 모니터 각각에 선택과 누락에 따른 설명이 표시된다. 원고의 표 7에는 04:17~04:18이 ‘측정값 없음’으로 적혀 있다.
 - 34의 후일담 뒤에 결과표와 [예방·대응 수칙](screenshots/06-safety-ko.png)을 확인했다. 복습 화면은 34장면과 10개 채점 문제에 포함되지 않는다.
@@ -16,7 +16,11 @@
 
 `src/build.py`와 `src/launcher.ps1`로 배포 파일을 생성했다. EXE에 내장된 HTML과 배포 HTML의 SHA-256이 일치했다. WebView2 자체 검사와 [브라우저 검사 8종 및 Windows C# 검사](../README.md#자동-검증-실행)가 모두 종료 코드 0으로 끝났다.
 
-[#11 가상 파일 잠금](https://github.com/taehyeon-git/one-click/issues/11) 변경 뒤 Python 3.14로 HTML을 다시 만들고 Windows에서 EXE를 다시 빌드했다. WebView2 자체 검사는 종료 코드 0이었다. `test_file_sim.py`는 내장 `report.txt`의 전체 UTF-8 바이트에 XOR 255를 적용하고 동일 연산으로 원문을 복원하는지, 잠긴 원문을 UI에 보이지 않는지, 검은 배경이 앱에만 적용되는지, 20의 검증 전 해제와 27의 백업 복원, 26의 미선택 상태, 언어 전환·되돌리기·새 회차 격리와 실제 소품 파일 해시 불변을 확인했다. 기존 브라우저 검사 8종도 통과했다. 행사 VM에서의 별도 조작과 공개 서버 배포는 이 검사에 포함하지 않았다.
+### 이슈 #11 별도 체험 창 (2027-01-01 UTC)
+
+게임 안내 EXE의 장면 16~17을 별도 `RansomwareDemo.exe`를 여는 흐름으로 수정했다. 이전 PR의 게임 EXE 내부 가상 파일 잠금 코드는 제거했다. 체험 창은 같은 폴더의 제공된 `report.txt`만 읽기 전용으로 검증하며, 세 가상 문서를 메모리에서 XOR 255로 잠그고 닫을 때 상태를 비운다. 검은 화면은 체험 창에만 적용된다. 파일 쓰기·Windows 배경 변경·네트워크 연결은 구현하지 않았다.
+
+`build-ransomware-demo.ps1`의 비표시 자체 검사에서 세 문서의 전체 바이트 XOR/복원, 제공된 report.txt의 읽기 전용 확인과 테스트 전후 SHA-256 일치를 확인했다. `package-desktop-demo.ps1`로 `gamestart.exe`, `RansomwareDemo.exe`, `report.txt` 세 파일을 로컬 `build/oneclick/desktop-ready`에 모아 다시 확인했다. 게임 HTML을 다시 빌드하고 WebView2 자체 검사를 통과했으며, 브라우저 회귀 검사 8종(`test_story`, `test_languages`, `test_compact`, `test_backup`, `test_spinner`, `test_review`, `test_safety`, `test_submission`)도 통과했다. 체험 창의 실제 화면 조작과 행사 VM 배치는 아직 검증하지 않았다.
 
 ### 회차 연결과 제출
 
@@ -54,24 +58,24 @@
 | test_review.py | 10문제 정오 조합 1,024개 × 마지막 선택 2개 × 언어 2개. 총 4,096건에서 예상 점수와 결말 일치 |
 | test_review.py | 22의 비어 있지 않은 15가지 조합을 모든 클릭 순서와 두 언어로 확인한 128건. 결과표 복습과 재도전 30건 |
 | test_backup.py | 18의 정답과 두 경고의 개별 출처, 오답·되돌리기, 19 돌림판, 22의 15개 조합, 24·25에서 경고가 없는지 여섯 화면 크기와 두 언어로 확인 |
-| test_file_sim.py | report.txt 전체 UTF-8 바이트의 메모리 XOR 255, 잠금 중 원문 비노출, 가상 지불 성공 시 검증 전 해제, 27의 백업 복원, 26 미선택 상태, 언어 전환·되돌리기·새 회차의 상태 분리, 실제 report.txt 해시 불변 |
 | test_spinner.py | 언어별 100개 균등 구간의 중앙값으로 4개 잠금 해제와 96개 실패, 포인터 위치, 중복 클릭 방지와 재추첨 확인. 실제 확률의 표본 추정이 아닌 경계 검사 |
 | test_compact.py · test_languages.py | 345×435, 360×470, 400×554, 470×615, 980×710, 1366×768. 작은 창과 큰 화면의 안내·점수·버튼·언어 전환 |
 | test_safety.py | 다섯 결말에서 한국어·영어 수칙 페이지 진입과 복귀, 점수·선택 10개·펼침 상태·스크롤 위치 보존, 새 회차 0점, 345×435부터 470×615까지의 버튼과 본문 표시 |
 
 ## 파일 확인
 
-[화면 예시](screenshots/)의 장면 16 그림은 이전 배포본의 화면 기록이다. 현재 360×470 한영 화면의 활동 목표와 버튼 표시 여부는 `test_compact.py`와 `test_languages.py`로 재검증했다. [시나리오](OneClick-story.pdf)와 [전체 대본](OneClick-scenario.pdf)도 이전 인쇄본이며 현재 장면 16–17의 조작 설명은 [Markdown 대본](script.md)을 따른다.
+[화면 예시](screenshots/)의 장면 16과 [시나리오](OneClick-story.pdf)·[전체 대본](OneClick-scenario.pdf)은 이전 배포본의 기록이다. 현재 장면 16~17의 지시는 [Markdown 대본](script.md)을 따른다. 현재 한영 소형 화면의 버튼 배치는 브라우저 검사로 확인했다.
 
 [회차 연결](screenshots/11-connect.png)·[다시 연결](screenshots/13-reconnect.png)·[제출 미확인](screenshots/14-unconfirmed.png)·[제출 완료](screenshots/12-submitted.png)는 모의 WebView로 확인한 화면이다. 실제 [#12 웹](https://github.com/taehyeon-git/one-click/issues/12)과 배포된 HTTPS 경로, 행사 VM의 실제 조작과 스냅샷 복원은 검증하지 않았다. 외부 앱 입력이나 파일 상태는 채점에 포함하지 않는다.
 
 ## 배포 파일 SHA-256
 
-[배포 폴더](../release/)의 파일 식별값이다. 실행 파일은 Windows PE x64 GUI 형식으로, 크기는 9,992,192바이트다. 빌드 시점에 따라 EXE 해시가 달라질 수 있어 내장 HTML도 따로 대조했다. 내장 리소스와 배포 HTML의 SHA-256은 모두 `72438160023BF490447E2F353439764F4D09BB460A5ED996EFBA89CA9BD0F312`다.
+[배포 폴더](../release/)의 파일 식별값이다. 두 실행 파일은 Windows PE x64 GUI 형식이다. `gamestart.exe`는 9,982,976바이트, `RansomwareDemo.exe`는 13,824바이트다. 안내 EXE의 내장 HTML과 배포 HTML의 SHA-256은 모두 `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC`다.
 
 | 파일 | SHA-256 |
 | --- | --- |
-| `release/gamestart.exe` | `E2FD62495D08AF167EA16D1900236B511DB8975F3509A435463947B79891FFBC` |
-| `release/gamestart.html` | `72438160023BF490447E2F353439764F4D09BB460A5ED996EFBA89CA9BD0F312` |
-| `release/사용안내.txt` | `C93E3A6F409B50960454E8485DA74B67ED16CF93D187D52C03C99FCB20A87128` |
+| `release/gamestart.exe` | `D11E189E4B4733A19B005B75EE0140A8ECB11BAE3BF66048ED224F95BC8B5433` |
+| `release/RansomwareDemo.exe` | `FDE0986EC9CB4D70DD1C1329D9E0F87DB97F0BDB3977E5F94AD8A493BF13FE6A` |
+| `release/gamestart.html` | `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC` |
+| `release/사용안내.txt` | `85230B18BAEA35A817C529A9E4085B6D75B5E1E52FB006AD1CB58006669BDF54` |
 | `release/props/report.txt` | `3625F7479C908C62B65D89D2A3DFF18291E3A4EE8248AE3B23CEF3362542BA84` |

@@ -11,6 +11,7 @@
 | 파일 | 용도 |
 | --- | --- |
 | [gamestart.exe](release/gamestart.exe) | Windows VM에서 실행하는 안내 창 |
+| [RansomwareDemo.exe](release/RansomwareDemo.exe) | 장면 16~17에서 여는 별도 가상 파일 잠금 체험 창 |
 | [gamestart.html](release/gamestart.html) | 브라우저용 오프라인 안내와 로컬 채점 |
 | [report.txt](release/props/report.txt) | 윤재하와 한서윤의 가상 논문 원고 |
 | [사용안내](release/사용안내.txt) | 준비물, 실행 방법, 회차 운영 |
@@ -27,14 +28,15 @@ GitHub에서는 EXE 또는 HTML 파일을 연 뒤 **Download raw file**로 내�
 - 기본 안내 화면은 서버 없이 실행됩니다. 출처 원문 열기와 웹 검색에는 인터넷이 필요합니다. 장면 05에서는 인터넷이 없을 때 검색을 건너뛰고 다음 단계로 진행할 수 있습니다.
 - EXE는 서명되지 않은 실행 파일입니다. WebView2를 사용할 수 없으면 실행 오류 안내에 따라 `gamestart.html`을 브라우저에서 엽니다.
 
-교육용 VM을 쓰는 행사라면 안내 도구를 시작 상태에 놓습니다. 입력 유출 활동의 준비물은 운영자가 별도로 마련합니다. 파일 잠금 활동은 안내 도구 안에서 실행되므로 별도 실행 파일이 필요하지 않습니다.
+교육용 VM을 쓰는 행사에서는 아래 세 파일을 **같은 바탕화면 폴더**에 놓고 시작 상태를 준비합니다. 입력 유출 활동의 준비물은 운영자가 별도로 마련합니다. 이 저장소 작업에서는 VM에 파일을 설치하지 않습니다.
 
 ```text
 gamestart.exe
+RansomwareDemo.exe  ← release/RansomwareDemo.exe
 report.txt       ← release/props/report.txt
 ```
 
-`report.txt` 원고 내용은 안내 도구에도 내장되어 있습니다. 01에서 가상 문서 목록을 열어 읽고, 16의 `가상 잠금 실행`을 누르면 앱 안의 원고와 가상 문서 두 개가 메모리에서 XOR 255로 잠깁니다. 17에서 잠금 미리보기와 검은 **앱 배경**을 확인할 수 있습니다. 20의 가상 지불 성공은 검증 전 잠금 해제, 27의 백업 분기는 복원본으로 표시합니다. 실제 `report.txt`와 Windows 바탕화면은 변경하지 않습니다. 27에서 확인하는 표 7의 04:17~04:18은 ‘측정값 없음’입니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
+01에서 실제 `report.txt` 원고를 읽습니다. 16에서 별도의 `RansomwareDemo.exe`를 열고 가상 잠금을 시작한 뒤 17에서 잠긴 **가상 사본**의 미리보기를 확인합니다. 이 EXE는 제공된 `report.txt`를 읽기 전용으로 확인하고 세 문서의 바이트를 메모리에서만 XOR 255로 바꿉니다. 검은 화면은 체험 창의 배경이며 실제 파일이나 Windows 배경은 바꾸지 않습니다. 창을 닫거나 다시 열면 가상 상태가 초기화됩니다. 안내 도구는 체험 창을 자동 실행하거나 상태를 감지하지 않습니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
 
 ## 웹 회차 연결과 답안 제출 (EXE 전용)
 
@@ -84,7 +86,7 @@ flowchart TD
     I --> J["예방·대응 수칙"]
 ```
 
-- 메모장·브라우저 활동은 참가자가 직접 수행하고 `다음 단계`를 누릅니다. 16에서는 앱 안의 `가상 잠금 실행` 버튼으로 파일 잠금 연출을 시작합니다. 안내 도구가 실제 VM 활동의 완료 여부를 자동 판정하지 않습니다.
+- 파일·메모장·브라우저 활동은 참가자가 직접 수행하고 `다음 단계`를 누릅니다. 안내 도구가 실제 VM 활동의 완료 여부를 자동 판정하지 않습니다.
 - 퀴즈는 각 0점 또는 10점이며, 선택 직후 상단 점수와 진행 표시가 바뀝니다. 결과표에서 선택 내역과 대응 설명을 다시 볼 수 있습니다.
 - 결말은 제출 여부와 특정 대응 선택의 조합으로 결정됩니다.
 - 결과표의 `예방·대응 수칙 보기`에서 키로거와 랜섬웨어의 예방법, 의심될 때의 행동과 국내 상담 번호를 확인합니다. `← 결과표`는 점수와 선택 내역을 유지합니다. `처음 화면으로`는 회차를 초기화합니다.
@@ -109,7 +111,7 @@ flowchart TD
 | --- | --- |
 | ![한국어 복습 화면](docs/screenshots/06-safety-ko.png) | ![영어 복습 화면](docs/screenshots/07-safety-en.png) |
 
-작은 창 [한국어](docs/screenshots/04-compact-ko.png)와 [영어](docs/screenshots/05-compact-en.png) 그림은 이전 배포 화면의 기록입니다. 현재 16–17의 파일 잠금은 앱 안에서만 진행합니다.
+작은 창에서의 [한국어](docs/screenshots/04-compact-ko.png)와 [영어](docs/screenshots/05-compact-en.png) 활동 안내도 확인할 수 있습니다. 16에서 최소화하는 창은 별도의 모의 체험 창입니다.
 
 ## 소스와 빌드
 
@@ -127,6 +129,8 @@ scenarios/oneclick/
 ```powershell
 python -B -X utf8 src/build.py
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/launcher.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/build-ransomware-demo.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/package-desktop-demo.ps1
 ```
 
 `launcher.ps1`은 Windows의 .NET Framework C# 컴파일러를 사용합니다. Microsoft WebView2 SDK `1.0.3537.50`을 공식 NuGet 주소에서 받아 SHA-256을 확인하고, HTML·아이콘·라이브러리를 포함한 EXE를 만듭니다. 마지막에 `--check`로 **화면을 띄우지 않는 WebView2 자체 검사**를 실행합니다. SDK와 검사 프로필·로그는 `build/`에 보관합니다. 최초 SDK 다운로드에는 인터넷이 필요합니다.
@@ -142,7 +146,7 @@ Python과 Google Chrome을 설치한 뒤 별도의 가상 환경에서 실행합
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-foreach ($name in @('test_story','test_compact','test_languages','test_spinner','test_backup','test_review','test_safety','test_submission','test_file_sim')) {
+foreach ($name in @('test_story','test_compact','test_languages','test_spinner','test_backup','test_review','test_safety','test_submission')) {
     & .\.venv\Scripts\python.exe -B -X utf8 "src/$name.py"
     if ($LASTEXITCODE -ne 0) { throw "$name failed" }
 }

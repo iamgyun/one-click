@@ -76,9 +76,7 @@ LAYOUT = r"""
                 if (!line.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))
                     error('hidden activity instruction');
             }
-            const guideLabel = id === '16' ? (root.lang==='en' ? 'Simulate file lock' : '가상 잠금 실행') :
-                               (root.lang==='en' ? 'Next' : '다음 단계');
-            if (actions.length !== 1 || actions[0].disabled || actions[0].textContent.trim() !== guideLabel)
+            if (actions.length !== 1 || actions[0].disabled || actions[0].textContent.trim() !== (root.lang==='en'?'Next':'다음 단계'))
                 error('expected a single manual next button');
             hit(actions[0], 'next', allowScroll);
         }
