@@ -30,10 +30,25 @@ SOURCES = {
         'In a survey of 1,263 security professionals in seven countries, 80% of the organizations that paid a ransom reported another attack. The link opens the 2021 release. A separate infographic, “Ransomware: The True Cost to Business 2024”, reported that 78% of paying organizations were breached again, most within 12 months.')
 }
 
+STANDALONE_DEMO = {
+ '지금부터 408호 서윤의 시점입니다. 바탕화면의 RansomwareDemo.exe를 열고 ‘가상 잠금 시작’을 누르세요.':
+  'You are now in Seoyun’s room 408. Open RansomwareDemo.exe on the desktop and select Start fictional lock.',
+ '검은 체험 창을 최소화하고 안내 창으로 돌아오세요. 실제 report.txt와 Windows 배경은 그대로입니다.':
+  'Minimize the dark simulation window and return to the guide. The real report.txt and Windows wallpaper stay unchanged.',
+ 'RansomwareDemo.exe': 'RansomwareDemo.exe',
+ '가상 잠금 시작 후 창 최소화하기': 'Start the fictional lock, then minimize the window',
+ '체험 창에서 가상 report.txt를 선택하세요. 원문 대신 XOR 255 미리보기가 보이나요?':
+  'Select fictional report.txt in the simulation window. Do you see an XOR 255 preview instead of the paper?',
+ '‘복구하고 닫기’를 누르세요. 체험 창을 다시 열면 원본 상태에서 시작합니다. 실제 바탕화면 파일은 바뀌지 않습니다.':
+  'Select Restore and close. Reopening the simulation starts with the original state. The real desktop file remains unchanged.',
+ '가상 잠금 화면 확인하고 복구하기': 'Inspect the fictional lock and restore',
+}
+
 def translations(book):
     en = {}
     for path in ('en01.json','en22.json','en40.json','en-notices.json'):
         en.update(json.loads((BASE/path).read_text('utf-8-sig')))
+    en.update(STANDALONE_DEMO)
     for source in book['sources']:
         en[source['title']], en[source['body']] = SOURCES[source['id']]
     required = [c['title'] for c in book['chapters']]

@@ -11,6 +11,7 @@
 | 파일 | 용도 |
 | --- | --- |
 | [gamestart.exe](release/gamestart.exe) | Windows VM에서 실행하는 안내 창 |
+| [RansomwareDemo.exe](release/RansomwareDemo.exe) | 장면 16~17에서 여는 별도 가상 파일 잠금 체험 창 |
 | [gamestart.html](release/gamestart.html) | 브라우저용 오프라인 안내와 로컬 채점 |
 | [report.txt](release/props/report.txt) | 윤재하와 한서윤의 가상 논문 원고 |
 | [사용안내](release/사용안내.txt) | 준비물, 실행 방법, 회차 운영 |
@@ -27,14 +28,15 @@ GitHub에서는 EXE 또는 HTML 파일을 연 뒤 **Download raw file**로 내�
 - 기본 안내 화면은 서버 없이 실행됩니다. 출처 원문 열기와 웹 검색에는 인터넷이 필요합니다. 장면 05에서는 인터넷이 없을 때 검색을 건너뛰고 다음 단계로 진행할 수 있습니다.
 - EXE는 서명되지 않은 실행 파일입니다. WebView2를 사용할 수 없으면 실행 오류 안내에 따라 `gamestart.html`을 브라우저에서 엽니다.
 
-교육용 VM 바탕화면에 아래 안내 도구와 논문 소품을 놓고 시작 상태를 스냅샷으로 준비합니다. 장면에서 사용하는 입력 유출·파일 잠금 체험 파일은 운영자가 별도로 준비합니다.
+교육용 VM을 쓰는 행사에서는 아래 세 파일을 **같은 바탕화면 폴더**에 놓고 시작 상태를 준비합니다. 입력 유출 활동의 준비물은 운영자가 별도로 마련합니다. 이 저장소 작업에서는 VM에 파일을 설치하지 않습니다.
 
 ```text
 gamestart.exe
+RansomwareDemo.exe  ← release/RansomwareDemo.exe
 report.txt       ← release/props/report.txt
 ```
 
-이 폴더에 포함된 체험 소품은 `report.txt` 한 개입니다. 첫 장면에서 원고를 확인하고 17에서 같은 파일을 다시 엽니다. 27에서 두 사람이 확인하는 표 7의 04:17~04:18은 ‘측정값 없음’으로 표시됩니다. 실제 개인 문서·계정 정보 대신 제공된 논문 소품과 가상 문자열을 사용합니다. 안내 도구는 별도 체험 파일을 실행하거나 완료 상태를 감시하지 않습니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
+01에서 실제 `report.txt` 원고를 읽습니다. 16에서 별도의 `RansomwareDemo.exe`를 열고 가상 잠금을 시작한 뒤 17에서 잠긴 **가상 사본**의 미리보기를 확인합니다. 이 EXE는 제공된 `report.txt`를 읽기 전용으로 확인하고 세 문서의 바이트를 메모리에서만 XOR 255로 바꿉니다. 검은 화면은 체험 창의 배경이며 실제 파일이나 Windows 배경은 바꾸지 않습니다. 창을 닫거나 다시 열면 가상 상태가 초기화됩니다. 안내 도구는 체험 창을 자동 실행하거나 상태를 감지하지 않습니다. 참가자 안내와 회차 사이 정리는 [사용안내](release/사용안내.txt)를 따릅니다.
 
 ## 웹 회차 연결과 답안 제출 (EXE 전용)
 
@@ -127,6 +129,8 @@ scenarios/oneclick/
 ```powershell
 python -B -X utf8 src/build.py
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/launcher.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/build-ransomware-demo.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File src/package-desktop-demo.ps1
 ```
 
 `launcher.ps1`은 Windows의 .NET Framework C# 컴파일러를 사용합니다. Microsoft WebView2 SDK `1.0.3537.50`을 공식 NuGet 주소에서 받아 SHA-256을 확인하고, HTML·아이콘·라이브러리를 포함한 EXE를 만듭니다. 마지막에 `--check`로 **화면을 띄우지 않는 WebView2 자체 검사**를 실행합니다. SDK와 검사 프로필·로그는 `build/`에 보관합니다. 최초 SDK 다운로드에는 인터넷이 필요합니다.

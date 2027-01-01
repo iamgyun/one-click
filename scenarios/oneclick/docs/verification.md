@@ -7,7 +7,7 @@
 [공통 미션 #9](https://github.com/taehyeon-git/one-click/issues/9)에 따라 가상 논문 확인과 입력 유출 체험, 계정 보호, 옆방의 논문 잠금, 대응과 복원, 제출과 결과 순서로 진행한다. 계정 보호 퀴즈는 11~15번, 랜섬웨어 대응 퀴즈는 18·22·23·25·26번이다. 각 영역은 50점이다.
 
 - 01에서 제공된 가상 논문을 확인한다. 05에서 인터넷이 없으면 검색을 생략할 수 있다.
-- 16에서 ransomware 창을 최소화하고 17에서 같은 원고를 다시 확인한다. 18에서는 창을 닫아도 원고가 돌아오지 않는 상황을 가정한다.
+- 16에서 별도 RansomwareDemo.exe의 가상 잠금을 시작하고 창을 최소화한다. 17에서 가상 report.txt의 잠금 미리보기를 확인한다. 18에서는 실제 소품의 상태와 별개로 극 중 원고가 잠긴 상황을 가정한다.
 - 백업을 선택한 정답 화면에는 전체 복구 비율과 유출 위험을 함께 표시한다. 지불 결과는 19~21의 가상 분기다. 24에서는 경고를 중복 표시하지 않는다.
 - 22에서 유선망, 와이파이, 실험용 외장 저장장치, 모니터 각각에 선택과 누락에 따른 설명이 표시된다. 원고의 표 7에는 04:17~04:18이 ‘측정값 없음’으로 적혀 있다.
 - 34의 후일담 뒤에 결과표와 [예방·대응 수칙](screenshots/06-safety-ko.png)을 확인했다. 복습 화면은 34장면과 10개 채점 문제에 포함되지 않는다.
@@ -15,6 +15,12 @@
 ## 검사 결과
 
 `src/build.py`와 `src/launcher.ps1`로 배포 파일을 생성했다. EXE에 내장된 HTML과 배포 HTML의 SHA-256이 일치했다. WebView2 자체 검사와 [브라우저 검사 8종 및 Windows C# 검사](../README.md#자동-검증-실행)가 모두 종료 코드 0으로 끝났다.
+
+### 이슈 #11 별도 체험 창 (2027-01-01 UTC)
+
+게임 안내 EXE의 장면 16~17을 별도 `RansomwareDemo.exe`를 여는 흐름으로 수정했다. 이전 PR의 게임 EXE 내부 가상 파일 잠금 코드는 제거했다. 체험 창은 같은 폴더의 제공된 `report.txt`만 읽기 전용으로 검증하며, 세 가상 문서를 메모리에서 XOR 255로 잠그고 닫을 때 상태를 비운다. 검은 화면은 체험 창에만 적용된다. 파일 쓰기·Windows 배경 변경·네트워크 연결은 구현하지 않았다.
+
+`build-ransomware-demo.ps1`의 비표시 자체 검사에서 세 문서 각각의 전체 바이트 XOR와 복원 후 원본 바이트 일치, 제공된 report.txt의 읽기 전용 확인과 테스트 전후 SHA-256 일치를 확인했다. 창 배치 검사에서는 660×460 최소 크기와 950×620 기본 크기에서 한영 병기 버튼 세 개가 모두 버튼 영역 안에 들어오는지 확인했다. `package-desktop-demo.ps1`로 `gamestart.exe`, `RansomwareDemo.exe`, `report.txt` 세 파일을 로컬 `build/oneclick/desktop-ready`에 모아 다시 확인했다. 게임 HTML을 다시 빌드하고 WebView2 자체 검사를 통과했으며, 브라우저 회귀 검사 8종(`test_story`, `test_languages`, `test_compact`, `test_backup`, `test_spinner`, `test_review`, `test_safety`, `test_submission`)도 통과했다. 체험 창의 실제 화면 조작과 행사 VM 배치는 아직 검증하지 않았다.
 
 ### 회차 연결과 제출
 
@@ -58,17 +64,18 @@
 
 ## 파일 확인
 
-[화면 예시](screenshots/)는 배포 HTML에서 캡처했다. [한국어](screenshots/04-compact-ko.png)와 [영어](screenshots/05-compact-en.png) 모두 장면 16을 360×470에서 확인했다. [시나리오](OneClick-story.pdf)는 9쪽, [전체 대본](OneClick-scenario.pdf)은 18쪽이다. 결과표와 수칙이 각각 시나리오 9쪽과 대본 17쪽에 있다.
+[화면 예시](screenshots/)의 장면 16과 [시나리오](OneClick-story.pdf)·[전체 대본](OneClick-scenario.pdf)은 이전 배포본의 기록이다. 현재 장면 16~17의 지시는 [Markdown 대본](script.md)을 따른다. 현재 한영 소형 화면의 버튼 배치는 브라우저 검사로 확인했다.
 
 [회차 연결](screenshots/11-connect.png)·[다시 연결](screenshots/13-reconnect.png)·[제출 미확인](screenshots/14-unconfirmed.png)·[제출 완료](screenshots/12-submitted.png)는 모의 WebView로 확인한 화면이다. 실제 [#12 웹](https://github.com/taehyeon-git/one-click/issues/12)과 배포된 HTTPS 경로, 행사 VM의 실제 조작과 스냅샷 복원은 검증하지 않았다. 외부 앱 입력이나 파일 상태는 채점에 포함하지 않는다.
 
 ## 배포 파일 SHA-256
 
-[배포 폴더](../release/)의 파일 식별값이다. 실행 파일은 Windows PE x64 GUI 형식으로, 크기는 9,982,464바이트다. 빌드 시점에 따라 EXE 해시가 달라질 수 있어 내장 HTML도 따로 대조했다.
+[배포 폴더](../release/)의 파일 식별값이다. 두 실행 파일은 Windows PE x64 GUI 형식이다. `gamestart.exe`는 9,982,976바이트, `RansomwareDemo.exe`는 15,872바이트다. 안내 EXE의 내장 HTML과 배포 HTML의 SHA-256은 모두 `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC`다.
 
 | 파일 | SHA-256 |
 | --- | --- |
-| `release/gamestart.exe` | `57C24CC9BF67A82604378EBB38161DA13F479704459D6B500A93C3BA6C0CA001` |
-| `release/gamestart.html` | `DD4567408D731E70440E77CF6B42E73E93DBB9F7F0CC4E17A5B1452E2341DF57` |
-| `release/사용안내.txt` | `50930A4A0EB402E0D5ACEA5E80EB4D51E89617106001E6806807240EA0F4A9C2` |
+| `release/gamestart.exe` | `D11E189E4B4733A19B005B75EE0140A8ECB11BAE3BF66048ED224F95BC8B5433` |
+| `release/RansomwareDemo.exe` | `A41ED825E5328C08C5934138FB0214A6B146DA4B11024EB0E6E9372884B15F00` |
+| `release/gamestart.html` | `DF224195F63E72555A598E72EB3E9D46A053F84D6582EBE9A9DA70254D49F3FC` |
+| `release/사용안내.txt` | `85230B18BAEA35A817C529A9E4085B6D75B5E1E52FB006AD1CB58006669BDF54` |
 | `release/props/report.txt` | `3625F7479C908C62B65D89D2A3DFF18291E3A4EE8248AE3B23CEF3362542BA84` |
