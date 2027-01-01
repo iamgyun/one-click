@@ -41,6 +41,7 @@
               cache: 'no-store', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
               body, signal: controller.signal,
             });
+            if (controller.signal.aborted) throw new Error('Login cancelled');
             if (response.status !== 200 || !response.ok) return { status: response.status };
             return { status: 200, data: await response.json() };
           });
@@ -52,9 +53,15 @@
             options.navigate('/');
             return true;
           }
-          options.message(result.status === 429
-            ? '로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.'
-            : '로그인하지 못했습니다. 비밀번호를 확인해 주세요.');
+          let message = '로그인하지 못했습니다. 비밀번호를 확인해 주세요.';
+          if (result.status === 403) {
+            message = '이 환경에서는 로그인할 수 없습니다. 운영자 접근 권한과 접속 설정을 확인해 주세요.';
+          } else if (result.status === 429) {
+            message = '로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.';
+          } else if (result.status >= 500 && result.status <= 599) {
+            message = '서버 오류로 로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+          }
+          options.message(message);
           return false;
         } catch {
           if (!stopped) options.message('연결을 확인한 뒤 다시 시도해 주세요.');
@@ -80,17 +87,27 @@
     const password = document.getElementById('login-password');
     const button = document.getElementById('login-submit');
     const message = document.getElementById('login-message');
-    const login = createLogin({
+    const options = {
       fetch: host.fetch.bind(host), navigate: (path) => host.location.replace(path),
       clearPassword: () => { password.value = ''; },
       message: (value) => { message.textContent = value; },
       busy: (value) => { button.disabled = value; button.textContent = value ? '확인 중…' : '로그인'; },
       setTimeout: host.setTimeout.bind(host), clearTimeout: host.clearTimeout.bind(host),
       AbortController: host.AbortController,
-    });
+    };
+    let login = createLogin(options);
     form.addEventListener('submit', (event) => { event.preventDefault(); login.submit(password.value); });
-    host.addEventListener('beforeunload', () => login.stop(), { once: true });
-    return login;
+    host.addEventListener('pagehide', () => login.stop());
+    host.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      // BFCache preserves this closure. Retire the old request permanently so a
+      // delayed response or finally block cannot update the restored form.
+      login.stop();
+      login = createLogin(options);
+      options.message('');
+      options.busy(false);
+    });
+    return { submit: (value) => login.submit(value), stop: () => login.stop() };
   }
   return { createLogin, mount };
 }));

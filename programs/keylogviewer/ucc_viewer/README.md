@@ -145,7 +145,7 @@ python -m ucc_viewer --config ucc_viewer/config.local.json
 
 ```powershell
 python -m unittest discover -s tests -p "test_*.py" -v
-node --test tests/test_replay_keys.cjs tests/test_diagnostics.cjs tests/test_auth_ui.cjs
+node --test tests/test_replay_keys.cjs tests/test_diagnostics.cjs tests/test_auth_ui.cjs tests/test_login_lifecycle.cjs
 ```
 
-Python 테스트 148개와 Node 테스트 68개(키 재생 44개·진단 13개·인증 UI 11개)가 통과했습니다. UPDATE·본문 교체 감지, 키 동작 재생, 읽기 전용 연결, 진단, 인증과 TLS를 검증합니다. Node는 개발 테스트용으로만 사용하며 VM에서 도구 실행 시에는 필요하지 않습니다. EXE 검증 범위는 [상위 README](../README.md#수정-exe-확인-범위)에 기록했습니다.
+Python 테스트 148개와 Node 테스트 89개(키 재생 44개·진단 13개·인증 UI 17개·로그인 화면 복원과 오류 안내 15개)가 통과했습니다. UPDATE·본문 교체 감지, 키 동작 재생, 읽기 전용 연결, 진단, 인증과 TLS를 검증합니다. 인증 모듈 장애·401 시 화면 정리와 늦은 응답 차단, BFCache 복원 후 로그인 재제출과 상태별 고정 오류 안내도 포함합니다. Node는 개발 테스트용으로만 사용하며 VM에서 도구 실행 시에는 필요하지 않습니다. EXE 검증 범위는 [상위 README](../README.md#수정-exe-확인-범위)에 기록했습니다.

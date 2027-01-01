@@ -1,9 +1,60 @@
 (() => {
   'use strict';
 
-  const auth = window.ViewerAuth;
-  const authExpired = () => Boolean(auth && auth.expired);
-  if (authExpired()) return;
+  let auth;
+  let verified = false;
+  let locked = false;
+  let authTimer = null;
+  let cleanPlayback = () => {};
+
+  function lockSession(notifyAuth = false) {
+    if (locked) return;
+    locked = true;
+    verified = false;
+    clearTimeout(authTimer);
+    cleanPlayback();
+    const panel = document.createElement('main');
+    panel.className = 'session-ended';
+    const title = document.createElement('h1');
+    title.textContent = '화면이 잠겼습니다';
+    const description = document.createElement('p');
+    description.textContent = '인증을 확인할 수 없습니다. 다시 로그인해 주세요.';
+    const link = document.createElement('a');
+    link.href = '/login';
+    link.textContent = '로그인 화면으로';
+    panel.append(title, description, link);
+    document.body.classList.remove('film-mode');
+    document.body.replaceChildren(panel);
+    document.title = '로그인이 필요합니다 · HACKER\'S MONITOR';
+    // Diagnostics has an independent poller; either consumer can revoke the page.
+    window.dispatchEvent(new Event('viewer-auth-failed'));
+    if (notifyAuth) {
+      try { if (typeof auth?.expire === 'function') auth.expire(); } catch { /* Already locked locally. */ }
+      try { if (typeof auth?.stop === 'function') auth.stop(); } catch { /* Local cleanup is complete. */ }
+    }
+  }
+
+  function authExpired() {
+    if (locked || !verified) return true;
+    try {
+      if (auth.expired === false) return false;
+    } catch { /* A broken authentication module must fail closed. */ }
+    lockSession(true);
+    return true;
+  }
+
+  window.addEventListener('viewer-auth-failed', () => lockSession(true));
+  try {
+    auth = window.ViewerAuth;
+    if (!auth || auth.expired !== false || typeof auth.ready?.then !== 'function'
+      || typeof auth.onExpire !== 'function' || typeof auth.expire !== 'function') {
+      lockSession(true);
+      return;
+    }
+  } catch {
+    lockSession(true);
+    return;
+  }
 
   const $ = (id) => document.getElementById(id);
   const dom = Object.fromEntries([
@@ -32,6 +83,36 @@
     replayMode: 'keys', engines: new Map(), idleCursor: null, followTarget: null, initialMode: 'en',
   };
 
+  cleanPlayback = () => {
+    state.generation += 1;
+    state.ready = false;
+    state.playing = false;
+    clearTimeout(state.pollTimer);
+    clearTimeout(state.playbackTimer);
+    clearTimeout(state.toastTimer);
+    state.pollTimer = state.playbackTimer = state.toastTimer = null;
+    if (state.request) {
+      clearTimeout(state.request.timeout);
+      state.request.controller.abort();
+      state.request = null;
+    }
+    state.fetchedText.clear();
+    state.views.clear();
+    state.engines.clear();
+    state.queue = [];
+    state.active = state.idleCursor = null;
+    state.total = null;
+    dom['record-output'].replaceChildren();
+    dom['recent-list'].replaceChildren();
+    for (const id of ['active-record-id', 'current-record-label', 'source-name', 'source-detail', 'toast']) {
+      dom[id].textContent = '';
+    }
+  };
+
+  function listen(target, event, callback, options) {
+    target.addEventListener(event, (...args) => { if (!authExpired()) callback(...args); }, options);
+  }
+
   function setText(id, value) { dom[id].textContent = value; }
   function formatCount(value) { return value.toLocaleString('ko-KR'); }
   function occupancy() { return state.queue.length + (state.active ? 1 : 0); }
@@ -46,6 +127,7 @@
     });
   }
   function toast(message) {
+    if (authExpired()) return;
     clearTimeout(state.toastTimer);
     setText('toast', message);
     dom.toast.hidden = false;
@@ -92,6 +174,7 @@
   }
 
   function followOutput() {
+    if (authExpired()) return;
     if (!state.following) return;
     const scroll = dom['terminal-scroll'];
     const cursor = state.active ? state.active.cursor : state.idleCursor;
@@ -293,11 +376,11 @@
     if (authExpired() || generation !== state.generation) throw new DOMException('Superseded request', 'AbortError');
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    const request = { controller, promise: null };
+    const request = { controller, timeout, promise: null };
     request.promise = (async () => {
       const response = await fetch(path, { signal: controller.signal, cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', headers: { Accept: 'application/json' } });
       if (response.status === 401) {
-        if (auth) auth.expire();
+        lockSession(true);
         throw new DOMException('Session expired', 'AbortError');
       }
       if (authExpired()) throw new DOMException('Session expired', 'AbortError');
@@ -347,7 +430,7 @@
       if (available <= 0) return;
       const baseline = state.needsLatestBaseline;
       const data = validateSnapshot(await getJSON('/api/snapshot', generation));
-      if (generation !== state.generation) return;
+      if (authExpired() || generation !== state.generation) return;
       state.failures = 0;
       state.total = data.total;
       state.hasLoaded = true;
@@ -386,7 +469,7 @@
       updateStats();
       kickPlayback();
     } catch (error) {
-      if (generation !== state.generation) return;
+      if (authExpired() || generation !== state.generation) return;
       state.failures += 1;
       nextDelay = Math.min(30000, Math.max(1000, state.pollMs) * 2 ** Math.min(state.failures - 1, 5));
       updateConnection(false, `기록 소스에 연결하지 못했습니다. 자동으로 다시 시도합니다. ${error.name === 'AbortError' ? '응답 시간이 초과되었습니다.' : error.message}`);
@@ -397,7 +480,7 @@
   }
 
   function resetReplay(fromLatest) {
-    if (!state.ready) return;
+    if (authExpired() || !state.ready) return;
     state.generation += 1;
     if (state.request) state.request.controller.abort();
     clearTimeout(state.pollTimer);
@@ -437,7 +520,7 @@
   }
 
   function togglePlayback() {
-    if (!state.ready) return;
+    if (authExpired() || !state.ready) return;
     state.playing = !state.playing;
     clearTimeout(state.playbackTimer);
     state.playbackTimer = null;
@@ -479,7 +562,7 @@
     try {
       if (typeof ReplayKeys === 'undefined') throw new Error('키 재생 파일을 찾을 수 없습니다. 최신 ZIP 전체를 다시 풀어 주세요.');
       const config = await getJSON('/api/config', generation);
-      if (generation !== state.generation) return;
+      if (authExpired() || generation !== state.generation) return;
       if (!config || !['demo', 'sqlite'].includes(config.mode)) throw new Error('설정 응답 형식을 확인해 주세요.');
       state.pollMs = Math.max(500, Number(config.poll_interval_ms) || 1000);
       state.typingMs = Math.max(10, Math.min(150, Number(config.typing_interval_ms) || 45));
@@ -506,58 +589,58 @@
       updateStats();
       schedulePoll(0);
     } catch (error) {
-      if (generation !== state.generation) return;
+      if (authExpired() || generation !== state.generation) return;
       updateConnection(false, `설정을 불러오지 못했습니다. 자동으로 다시 시도합니다. ${error.name === 'AbortError' ? '응답 시간이 초과되었습니다.' : error.message}`);
       clearTimeout(state.pollTimer);
       state.pollTimer = setTimeout(initialize, 3000);
     }
   }
 
-  dom['play-button'].addEventListener('click', togglePlayback);
-  dom['restart-button'].addEventListener('click', () => resetReplay(false));
-  dom['latest-button'].addEventListener('click', () => {
+  listen(dom['play-button'], 'click', togglePlayback);
+  listen(dom['restart-button'], 'click', () => resetReplay(false));
+  listen(dom['latest-button'], 'click', () => {
     resetReplay(true);
     if (state.replayMode === 'keys') toast('현재 입력 상태를 바로 표시하고, 이후 키 동작부터 재생합니다.');
   });
-  dom['replay-mode'].addEventListener('change', () => {
+  listen(dom['replay-mode'], 'change', () => {
     state.replayMode = dom['replay-mode'].value;
     setText('replay-hint', state.replayMode === 'keys' ? '한/영 키·Shift+Space 전환과 한글 조합을 재현합니다.' : 'DB에 저장된 문자와 키 이름을 그대로 표시합니다.');
     updateSpeed();
     resetReplay(false);
     toast('표시 방식을 바꿨습니다. 현재 DB를 처음부터 재생합니다.');
   });
-  dom['initial-language'].addEventListener('change', () => {
+  listen(dom['initial-language'], 'change', () => {
     state.initialMode = dom['initial-language'].value;
     resetReplay(false);
     toast('시작 입력 언어를 바꿨습니다. 현재 로그를 처음부터 재생합니다.');
   });
-  dom['film-button'].addEventListener('click', () => setFilmMode(!state.filming));
-  dom['exit-film-button'].addEventListener('click', () => setFilmMode(false));
-  dom['fullscreen-button'].addEventListener('click', toggleFullscreen);
-  dom['typing-speed'].addEventListener('input', updateSpeed);
-  dom['poll-interval'].addEventListener('change', () => {
+  listen(dom['film-button'], 'click', () => setFilmMode(!state.filming));
+  listen(dom['exit-film-button'], 'click', () => setFilmMode(false));
+  listen(dom['fullscreen-button'], 'click', toggleFullscreen);
+  listen(dom['typing-speed'], 'input', updateSpeed);
+  listen(dom['poll-interval'], 'change', () => {
     state.pollMs = Number(dom['poll-interval'].value);
     if (state.ready) schedulePoll(0);
   });
-  dom['retry-button'].addEventListener('click', () => {
+  listen(dom['retry-button'], 'click', () => {
     state.failures = 0;
     clearTimeout(state.pollTimer);
     if (state.ready) schedulePoll(0);
     else if (!state.request) initialize();
   });
-  dom['terminal-scroll'].addEventListener('scroll', () => {
+  listen(dom['terminal-scroll'], 'scroll', () => {
     const terminal = dom['terminal-scroll'];
     if (state.followTarget !== null && Math.abs(terminal.scrollTop - state.followTarget) < 2) return;
     state.followTarget = null;
     state.following = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 55;
     dom['follow-button'].hidden = state.following || dom['record-output'].children.length === 0;
   }, { passive: true });
-  dom['follow-button'].addEventListener('click', () => {
+  listen(dom['follow-button'], 'click', () => {
     state.following = true;
     dom['follow-button'].hidden = true;
     followOutput();
   });
-  document.addEventListener('fullscreenchange', () => {
+  listen(document, 'fullscreenchange', () => {
     dom['fullscreen-button'].setAttribute('aria-label', document.fullscreenElement ? '전체 화면 종료' : '전체 화면으로 보기');
     dom['fullscreen-button'].querySelector('span').textContent = document.fullscreenElement ? '전체 화면 종료' : '전체 화면';
     requestAnimationFrame(followOutput);
@@ -572,24 +655,19 @@
     else if (event.key.toLowerCase() === 'c') { event.preventDefault(); setFilmMode(!state.filming); }
   });
   window.addEventListener('beforeunload', () => { if (state.request) state.request.controller.abort(); });
-  if (auth) auth.onExpire(() => {
-    state.generation += 1;
-    state.ready = false;
-    state.playing = false;
-    clearTimeout(state.pollTimer);
-    clearTimeout(state.playbackTimer);
-    clearTimeout(state.toastTimer);
-    if (state.request) state.request.controller.abort();
-    state.fetchedText.clear();
-    state.views.clear();
-    state.engines.clear();
-    state.queue = [];
-    state.active = state.idleCursor = null;
-    dom['record-output'].replaceChildren();
-    dom['recent-list'].replaceChildren();
-    dom['active-record-id'].textContent = '';
-  });
-  updateSpeed();
-  if (auth) auth.ready.then((valid) => { if (valid && !authExpired()) initialize(); });
-  else initialize();
+  try {
+    auth.onExpire(() => lockSession());
+    if (locked) return;
+    // The session probe has a five-second deadline; also bound a broken ready promise.
+    authTimer = setTimeout(() => lockSession(true), 6000);
+    Promise.resolve(auth.ready).then((valid) => {
+      clearTimeout(authTimer);
+      if (locked) return;
+      if (valid !== true || auth.expired !== false) { lockSession(true); return; }
+      verified = true;
+      initialize();
+    }).catch(() => lockSession(true));
+  } catch {
+    lockSession(true);
+  }
 })();

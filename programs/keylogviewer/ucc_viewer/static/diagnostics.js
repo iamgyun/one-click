@@ -59,13 +59,39 @@
     const clearTimer = options.clearTimeout || globalThis.clearTimeout.bind(globalThis);
     const Controller = options.AbortController || globalThis.AbortController;
     const auth = options.auth;
-    const authExpired = () => Boolean(auth && auth.expired);
+    let revoked = false;
+    const authExpired = () => {
+      try { return revoked || Boolean(auth && auth.expired); }
+      catch { return true; }
+    };
     let running = false;
     let stopped = false;
     let nextTimer = null;
     let active = null;
     let task = Promise.resolve();
     let lastProblem = null;
+
+    function stop() {
+      // Stop is terminal: no request completion may restart this poller.
+      stopped = true;
+      running = false;
+      lastProblem = null;
+      if (nextTimer !== null) clearTimer(nextTimer);
+      nextTimer = null;
+      if (active) {
+        if (active.timer !== null) clearTimer(active.timer);
+        active.timer = null;
+        active.cancel();
+      }
+      return task;
+    }
+
+    function revoke() {
+      revoked = true;
+      stop();
+      if (options.onUnauthorized) options.onUnauthorized();
+      try { if (auth) auth.expire(); } catch { /* Already stopped independently. */ }
+    }
 
     function publish(snapshot) {
       if (authExpired()) return;
@@ -105,7 +131,7 @@
               return fetch('/api/diagnostics', { cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', signal: controller.signal });
             })
             .then((result) => {
-              if (result && result.status === 401 && auth) auth.expire();
+              if (result && result.status === 401) revoke();
               if (authExpired()) throw new Error('Session expired');
               if (!result || !result.ok) throw new Error('Diagnostics response unavailable');
               return result.json();
@@ -142,36 +168,59 @@
         unavailable('CHECKING', '키로거 진단 기록을 확인하고 있습니다.');
         return poll();
       },
-      stop() {
-        // Stop is terminal: beforeunload must never leave a retry scheduled.
-        stopped = true;
-        running = false;
-        if (nextTimer !== null) clearTimer(nextTimer);
-        nextTimer = null;
-        if (active) {
-          if (active.timer !== null) clearTimer(active.timer);
-          active.timer = null;
-          active.cancel();
-        }
-        return task;
-      },
+      stop,
     };
   }
 
   function mount(host) {
+    let auth;
+    let verified = false;
+    let stopped = false;
+    let readyTimer = null;
+    const guardedAuth = {
+      get expired() {
+        try { return !verified || stopped || auth.expired !== false; }
+        catch { return true; }
+      },
+      expire() { if (auth) auth.expire(); },
+    };
+    function fail(notify = true) {
+      if (stopped) return;
+      stopped = true;
+      verified = false;
+      host.clearTimeout(readyTimer);
+      monitor.stop();
+      if (notify) host.dispatchEvent(new host.Event('viewer-auth-failed'));
+    }
     const monitor = createDiagnostics({
       fetch: host.fetch.bind(host),
       render: createRenderer(host.document),
       setTimeout: host.setTimeout.bind(host),
       clearTimeout: host.clearTimeout.bind(host),
       AbortController: host.AbortController,
-      auth: host.ViewerAuth,
+      auth: guardedAuth,
+      onUnauthorized: fail,
     });
-    host.addEventListener('beforeunload', () => monitor.stop(), { once: true });
-    if (host.ViewerAuth) {
-      host.ViewerAuth.onExpire(() => monitor.stop());
-      host.ViewerAuth.ready.then((valid) => { if (valid && !host.ViewerAuth.expired) monitor.start(); });
-    } else monitor.start();
+    host.addEventListener('beforeunload', () => fail(false), { once: true });
+    host.addEventListener('viewer-auth-failed', () => fail(false));
+    try {
+      auth = host.ViewerAuth;
+      if (!auth || auth.expired !== false || typeof auth.ready?.then !== 'function'
+        || typeof auth.onExpire !== 'function' || typeof auth.expire !== 'function') {
+        fail();
+        return monitor;
+      }
+      auth.onExpire(() => fail(false));
+      if (stopped) return monitor;
+      readyTimer = host.setTimeout(fail, 6000);
+      Promise.resolve(auth.ready).then((valid) => {
+        host.clearTimeout(readyTimer);
+        if (stopped) return;
+        if (valid !== true || auth.expired !== false) { fail(); return; }
+        verified = true;
+        monitor.start();
+      }).catch(fail);
+    } catch { fail(); }
     return monitor;
   }
 

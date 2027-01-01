@@ -246,6 +246,8 @@ test('browser mounting installs beforeunload cleanup for the independent poller'
   const listeners = new Map();
   const host = {
     document: fakeDocument(), fetch: async () => response(clean), AbortController,
+    ViewerAuth: { expired: false, ready: Promise.resolve(true), onExpire() {}, expire() {} },
+    Event, dispatchEvent() {},
     setTimeout: clock.setTimeout.bind(clock), clearTimeout: clock.clearTimeout.bind(clock),
     addEventListener: (name, callback) => listeners.set(name, callback),
   };
